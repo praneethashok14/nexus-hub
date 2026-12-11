@@ -63,6 +63,10 @@ The package registers Meta+Space through Plasma's global shortcuts. If it doesn'
 (another app may own it), set it in System Settings → Keyboard → Shortcuts → NEXUS →
 "Nexus Search", or add a command shortcut for `nexus --search`.
 
+**Plasma widgets:** install `nexus-widgets` for desktop and panel widgets
+(Nexus Search, Ask AI, System Monitor, Clipboard). They hand everything to NEXUS; Ask AI
+uses `nexus --ask "question"`, which opens a new AI Chat and sends the question.
+
 **AI providers:** Settings → AI providers. Turn one on, paste the API key (it goes straight
 into KDE Wallet, never to a file), click *Test connection*, pick a default model.
 For local models install `ollama`, `systemctl enable --now ollama`, then `ollama pull llama3.2`.

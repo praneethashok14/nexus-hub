@@ -19,7 +19,7 @@ use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, WindowEvent};
 
-/// What the command line asks for: ("palette" | "section", value).
+/// What the command line asks for: ("palette" | "search" | "section" | "ask", value).
 fn cli_request(args: &[String]) -> Option<(String, String)> {
     let mut it = args.iter().skip(1);
     while let Some(a) = it.next() {
@@ -27,6 +27,8 @@ fn cli_request(args: &[String]) -> Option<(String, String)> {
             "--palette" => return Some(("palette".into(), String::new())),
             "--search" => return Some(("search".into(), String::new())),
             "--section" => return it.next().map(|s| ("section".into(), s.clone())),
+            // Used by the Plasma widgets: a new AI Chat that sends the question right away.
+            "--ask" => return it.next().filter(|s| !s.trim().is_empty()).map(|s| ("ask".into(), s.clone())),
             _ => {}
         }
     }
@@ -257,5 +259,9 @@ mod tests {
         assert_eq!(a(&["nexus", "--section", "chat"]), Some(("section".into(), "chat".into())));
         assert_eq!(a(&["nexus"]), None);
         assert_eq!(a(&["nexus", "--search"]), Some(("search".into(), "".into())));
+        assert_eq!(a(&["nexus", "--ask", "what's $HOME?"]), Some(("ask".into(), "what's $HOME?".into())));
+        assert_eq!(a(&["nexus", "--ask", "--hidden"]), Some(("ask".into(), "--hidden".into())));
+        assert_eq!(a(&["nexus", "--ask", "  "]), None);
+        assert_eq!(a(&["nexus", "--ask"]), None);
     }
 }

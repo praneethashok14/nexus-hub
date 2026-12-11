@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.1 (2026-12-11)
+
+- New `nexus --ask "question"`: opens a new AI Chat in the Dashboard and sends the
+  question with your default provider and model (starts NEXUS if it isn't running).
+  The NEXUS Plasma widgets (`nexus-widgets`) use it for their Ask AI widget.
+
 ## 0.1.0 (2026-12-11)
 
 First release.

@@ -61,7 +61,7 @@ but it is a normal Arch package that runs fine on Plasma and needs nothing from 
 ```
 NEXUS/
   src-tauri/            Rust backend
-    src/main.rs         app setup, tray, single instance, CLI (--search, --palette, --section)
+    src/main.rs         app setup, tray, single instance, CLI (--search, --palette, --section, --ask)
     src/search.rs       Nexus Search: file index, settings pages, usage, web search, run command
     src/db.rs           SQLite connection + migrations
     src/settings.rs     settings stored in SQLite
