@@ -1,0 +1,22 @@
+[Desktop Entry]
+Type=Application
+Name=NEXUS
+GenericName=Productivity Hub
+Comment=AI chat, system monitor, clipboard history, quick actions and automation
+Exec=nexus
+Icon=nexus
+Terminal=false
+Categories=Utility;System;
+Keywords=ai;chat;ollama;claude;chatgpt;gemini;deepseek;monitor;clipboard;launcher;palette;search;automation;
+StartupNotify=true
+StartupWMClass=nexus
+Actions=search;chat;
+
+[Desktop Action search]
+Name=Nexus Search
+Exec=nexus --search
+X-KDE-Shortcuts=Meta+Space
+
+[Desktop Action chat]
+Name=AI Chat
+Exec=nexus --section chat

@@ -1,0 +1,84 @@
+# Publishing NEXUS
+
+Same flow as RetroTask and RetroExplorer. The AUR package is called **`nexus-hub`**
+(the binary and menu entry are still just "nexus" / "NEXUS"), because short names like
+`nexus` are easy to clash with. Check the name is free first:
+<https://aur.archlinux.org/packages?K=nexus-hub>.
+
+## 0. Getting the folder (LocalSend)
+
+`NEXUS.zip` comes over LocalSend (it lands in `~/Downloads` by default). On CachyOS:
+
+```sh
+cd ~/Downloads        # or wherever LocalSend saved it
+unzip NEXUS.zip       # makes a NEXUS folder (includes the hidden .github and .gitignore)
+cd NEXUS
+```
+
+You need `git`, `cargo` (or `rustup`), `npm` and `webkit2gtk-4.1`, which
+`makepkg -s` installs for you. The maintainer line in `aur/PKGBUILD` already has your
+email, same as RetroTask.
+
+Optional quick try before publishing (no install):
+
+```sh
+npm ci && npm run tauri dev       # opens NEXUS from the source folder
+```
+
+## 1. GitHub
+
+1. Create a **public** repo named `nexus` under `praneethashok14` (empty, no README).
+2. From the `NEXUS` folder:
+
+   ```sh
+   git init -b main
+   git add .
+   git commit -m "NEXUS 0.1.0"
+   git remote add origin git@github.com:praneethashok14/nexus.git
+   git push -u origin main
+   git tag -a v0.1.0 -m "NEXUS 0.1.0"
+   git push origin v0.1.0
+   ```
+
+3. Check the **Actions** tab goes green: it type-checks, runs the Rust tests and builds
+   the Arch package in an Arch container.
+
+## 2. Test on CachyOS
+
+```sh
+cd aur
+makepkg -si                           # downloads the tag, builds (a few minutes), tests, installs
+namcap PKGBUILD *.pkg.tar.zst         # optional lint
+makepkg --printsrcinfo > .SRCINFO     # regenerate whenever PKGBUILD changes
+```
+
+Open NEXUS from the app menu. Things worth clicking through:
+
+- Settings → AI providers → Ollama (local) → Test connection (needs `ollama` running).
+- Paste an API key for one cloud provider, Save to wallet, Test connection, then chat.
+- Copy some text in another app and check it shows up in Clipboard.
+- Automation → New rule → "When NEXUS starts → Show a notification", Run now.
+- Press **Meta+Space**: Nexus Search should open and take typing straight away. Try
+  `firefox`, a file name, `bluetooth`, `aur yay`, then something nonsense to see the
+  Ask AI / Search Google / Run command options. If Meta+Space does nothing, log out and
+  back in once (Plasma reads new shortcuts at login), or set it in System Settings →
+  Keyboard → Shortcuts → NEXUS → "Nexus Search".
+
+## 3. Publish to the AUR
+
+```sh
+git clone ssh://aur@aur.archlinux.org/nexus-hub.git aur-repo
+cp aur/PKGBUILD aur/.SRCINFO aur-repo/
+cd aur-repo
+git add PKGBUILD .SRCINFO
+git commit -m "Initial upload: nexus-hub 0.1.0"
+git push
+```
+
+## Releasing an update
+
+1. Bump the version in `package.json`, `src-tauri/Cargo.toml` and `src-tauri/tauri.conf.json`,
+   add a `CHANGELOG.md` entry, run `cargo update -p nexus` so `Cargo.lock` matches.
+2. Commit, push, then `git tag -a vX.Y.Z -m "..." && git push origin vX.Y.Z`.
+3. In `aur/PKGBUILD` set `pkgver=X.Y.Z`, `pkgrel=1`, run `makepkg --printsrcinfo > .SRCINFO`.
+4. Copy both into `aur-repo`, commit, push.

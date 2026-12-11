@@ -1,0 +1,13 @@
+// Prevents an extra console window on Windows in release; harmless on Linux.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+fn main() {
+    if std::env::args().any(|a| a == "--help" || a == "-h") {
+        println!(
+            "NEXUS {}\n\nUsage: nexus [--search] [--palette] [--section NAME] [--hidden]\n\n  --search         open Nexus Search, the floating search bar (Meta+Space)\n  --palette        open the command palette (in the running NEXUS if there is one)\n  --section NAME   open a section: home, chat, palette, monitor, actions,\n                   clipboard, automation, extensions, settings\n  --hidden         start in the tray without showing the window\n",
+            env!("CARGO_PKG_VERSION")
+        );
+        return;
+    }
+    nexus_lib::run()
+}

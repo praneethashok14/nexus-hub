@@ -1,0 +1,261 @@
+pub mod actions;
+pub mod ai;
+pub mod apps;
+pub mod automation;
+pub mod clipboard;
+pub mod commands;
+pub mod db;
+pub mod desktop;
+pub mod extensions;
+pub mod search;
+pub mod secrets;
+pub mod settings;
+pub mod sysmon;
+
+use commands::AppState;
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{AppHandle, Emitter, Manager, WindowEvent};
+
+/// What the command line asks for: ("palette" | "section", value).
+fn cli_request(args: &[String]) -> Option<(String, String)> {
+    let mut it = args.iter().skip(1);
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--palette" => return Some(("palette".into(), String::new())),
+            "--search" => return Some(("search".into(), String::new())),
+            "--section" => return it.next().map(|s| ("section".into(), s.clone())),
+            _ => {}
+        }
+    }
+    None
+}
+
+fn show_main(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_focus();
+    }
+}
+
+fn handle_cli(app: &AppHandle, args: &[String]) {
+    match cli_request(args) {
+        Some((kind, _)) if kind == "search" => toggle_search(app),
+        Some((kind, value)) => {
+            show_main(app);
+            let _ = app.emit_to("main", "cli", serde_json::json!({ "kind": kind, "value": value }));
+        }
+        None => show_main(app),
+    }
+}
+
+/// Nexus Search: the small floating window (Meta+Space). Pressing the shortcut
+/// again while it's open closes it.
+fn toggle_search(app: &AppHandle) {
+    let Some(w) = app.get_webview_window("search") else { return };
+    if w.is_visible().unwrap_or(false) {
+        let _ = w.hide();
+        return;
+    }
+    let _ = w.center();
+    let _ = w.show();
+    let _ = w.set_always_on_top(true);
+    let _ = w.set_focus();
+    let _ = app.emit_to("search", "search-opened", ());
+}
+
+/// Called by the search window when it's done. A non-empty `kind` asks the main
+/// window to open something (a section, a chat, an AI question).
+#[tauri::command]
+fn search_done(app: AppHandle, kind: String, value: String) {
+    if let Some(w) = app.get_webview_window("search") {
+        let _ = w.hide();
+    }
+    if !kind.is_empty() {
+        show_main(&app);
+        let _ = app.emit_to("main", "cli", serde_json::json!({ "kind": kind, "value": value }));
+    }
+}
+
+#[tauri::command]
+fn startup_request(state: tauri::State<StartupArgs>) -> Option<(String, String)> {
+    state.0.lock().unwrap().take()
+}
+
+struct StartupArgs(Mutex<Option<(String, String)>>);
+
+pub fn run() {
+    // WebKitGTK's DMA-BUF renderer misbehaves on some NVIDIA setups; this is the usual fix.
+    if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() && std::path::Path::new("/proc/driver/nvidia").exists() {
+        std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+    }
+    let db = db::Db::open_default().expect("Couldn't open the NEXUS database");
+    let args: Vec<String> = std::env::args().collect();
+    let files = Arc::new(search::FileIndex::default());
+    if settings::Settings::load(&db).search.files {
+        files.refresh(true);
+    }
+    let start_hidden = args.iter().any(|a| a == "--hidden" || a == "--search");
+
+    tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+            handle_cli(app, &argv);
+        }))
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
+        .manage(AppState {
+            db: db.clone(),
+            sysmon: sysmon::SysMon::new(),
+            running: Mutex::new(Default::default()),
+            files: files.clone(),
+            commands: Mutex::new(Default::default()),
+        })
+        .manage(StartupArgs(Mutex::new(cli_request(&args).filter(|(k, _)| k != "search"))))
+        .setup(move |app| {
+            let handle = app.handle().clone();
+            let show = MenuItem::with_id(app, "show", "Show NEXUS", true, None::<&str>)?;
+            let search = MenuItem::with_id(app, "search", "Nexus Search", true, None::<&str>)?;
+            let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&show, &search, &quit])?;
+            TrayIconBuilder::with_id("nexus")
+                .icon(app.default_window_icon().cloned().expect("icon"))
+                .tooltip("NEXUS")
+                .menu(&menu)
+                .show_menu_on_left_click(false)
+                .on_menu_event(|app, ev| match ev.id().as_ref() {
+                    "show" => show_main(app),
+                    "search" => toggle_search(app),
+                    "quit" => app.exit(0),
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, ev| {
+                    if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = ev {
+                        let app = tray.app_handle();
+                        if let Some(w) = app.get_webview_window("main") {
+                            if w.is_visible().unwrap_or(false) && w.is_focused().unwrap_or(false) {
+                                let _ = w.hide();
+                            } else {
+                                show_main(app);
+                            }
+                        }
+                    }
+                })
+                .build(app)?;
+
+            let s = settings::Settings::load(&db);
+            if let Some(w) = app.get_webview_window("main") {
+                if !(start_hidden || s.startup.start_hidden && args.iter().any(|a| a == "--hidden")) {
+                    let _ = w.show();
+                }
+            }
+            clipboard::start_watcher(handle.clone(), db.clone(), Arc::new(AtomicBool::new(false)));
+            automation::start_engine(handle.clone(), db.clone());
+            if args.iter().any(|a| a == "--search") {
+                // Give the search page a moment to load before showing it.
+                let h = handle.clone();
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+                    toggle_search(&h);
+                });
+            }
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                let state = window.state::<AppState>();
+                if window.label() == "search" || settings::Settings::load(&state.db).startup.close_to_tray {
+                    let _ = window.hide();
+                } else {
+                    // The hidden search window would otherwise keep NEXUS running.
+                    window.app_handle().exit(0);
+                }
+            }
+        })
+        .invoke_handler(tauri::generate_handler![
+            startup_request,
+            search_done,
+            commands::settings_get,
+            commands::settings_set,
+            commands::settings_reset,
+            commands::system_theme,
+            commands::app_info,
+            commands::ai_providers,
+            commands::ai_key_status,
+            commands::ai_key_set,
+            commands::ai_key_delete,
+            commands::ai_models,
+            commands::chat_list,
+            commands::chat_create,
+            commands::chat_get,
+            commands::chat_update,
+            commands::chat_delete,
+            commands::chat_export,
+            commands::chat_truncate,
+            commands::chat_stop,
+            commands::chat_send,
+            commands::sys_snapshot,
+            commands::sys_processes,
+            commands::sys_kill,
+            commands::apps_list,
+            commands::apps_recent,
+            commands::apps_launch,
+            commands::actions_list,
+            commands::actions_save,
+            commands::actions_delete,
+            commands::actions_favorite,
+            commands::actions_run,
+            commands::open_target,
+            commands::search_files,
+            commands::search_reindex,
+            commands::search_settings_pages,
+            commands::search_open_setting,
+            commands::search_record,
+            commands::search_usage,
+            commands::search_engines,
+            commands::search_web,
+            commands::cmd_run,
+            commands::cmd_cancel,
+            commands::clip_list,
+            commands::clip_copy,
+            commands::clip_copy_text,
+            commands::clip_pin,
+            commands::clip_delete,
+            commands::clip_clear,
+            commands::clip_pause,
+            commands::clip_paused,
+            commands::clip_import_klipper,
+            commands::clip_source,
+            commands::auto_list,
+            commands::auto_save,
+            commands::auto_delete,
+            commands::auto_run_now,
+            commands::auto_log,
+            commands::auto_clear_log,
+            commands::ext_list,
+            commands::ext_set_enabled,
+            commands::ext_install,
+            commands::ext_remove,
+            commands::ext_widget,
+            commands::ext_open_folder,
+            commands::data_clear,
+            commands::data_export,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running NEXUS");
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn cli_parsing() {
+        let a = |v: &[&str]| super::cli_request(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert_eq!(a(&["nexus", "--palette"]), Some(("palette".into(), "".into())));
+        assert_eq!(a(&["nexus", "--section", "chat"]), Some(("section".into(), "chat".into())));
+        assert_eq!(a(&["nexus"]), None);
+        assert_eq!(a(&["nexus", "--search"]), Some(("search".into(), "".into())));
+    }
+}

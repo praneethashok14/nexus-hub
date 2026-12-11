@@ -1,0 +1,14 @@
+{
+  "id": "writing-prompts",
+  "name": "Writing and code prompts",
+  "version": "1.0.0",
+  "description": "Prompt templates for the AI Chat. Pick one from the templates menu above the message box.",
+  "author": "Praneeth",
+  "prompts": [
+    { "id": "explain-code", "name": "Explain this code", "prompt": "Explain what this code does, step by step, and point out any bugs:\n\n" },
+    { "id": "commit-msg", "name": "Write a commit message", "prompt": "Write a short, clear git commit message (subject line under 60 characters, then a short body) for this diff:\n\n" },
+    { "id": "proofread", "name": "Proofread", "prompt": "Fix spelling and grammar in this text. Keep my wording and tone, and list what you changed:\n\n" },
+    { "id": "summarize", "name": "Summarize", "prompt": "Summarize this in 5 bullet points:\n\n" },
+    { "id": "shell", "name": "Shell command for…", "prompt": "Give me a bash command for Arch Linux that does the following. Explain each part briefly:\n\n" }
+  ]
+}

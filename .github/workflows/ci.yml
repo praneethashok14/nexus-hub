@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - name: Install system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev libdbus-1-dev
+      - run: npm ci
+      - name: Type-check the frontend
+        run: npm run check
+      - name: Build the frontend
+        run: npm run build
+      - name: Rust tests
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml
+      - name: Release build
+        run: cargo build --locked --release --manifest-path src-tauri/Cargo.toml --features tauri/custom-protocol
+
+  arch-package:
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    steps:
+      - name: Install build tools
+        run: pacman -Syu --noconfirm --needed base-devel git namcap cargo npm webkit2gtk-4.1 gtk3 libayatana-appindicator dbus xdg-utils hicolor-icon-theme
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Build the package from this checkout
+        run: |
+          useradd -m builder
+          cp -r . /home/builder/src && chown -R builder /home/builder/src
+          cd /home/builder/src/aur
+          # build from the checked-out code instead of the git tag
+          sed -i 's|^source=.*|source=("nexus::git+file:///home/builder/src")|' PKGBUILD
+          su builder -c "cd /home/builder/src && git config --global --add safe.directory '*' && cd aur && makepkg --noconfirm"
+          namcap PKGBUILD *.pkg.tar.zst || true

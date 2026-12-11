@@ -1,0 +1,21 @@
+{
+  "id": "arch-tools",
+  "name": "Arch tools",
+  "version": "1.0.0",
+  "description": "Pacman shortcuts and a Home widget that counts waiting updates.",
+  "author": "Praneeth",
+  "commands": [
+    { "id": "clean-cache", "name": "Clean package cache (keep 2)", "kind": "command", "icon": "trash-2",
+      "target": "konsole -e sh -c 'sudo paccache -rk2; echo; read -p \"Press Enter to close\" _'" },
+    { "id": "orphans", "name": "List orphaned packages", "kind": "command", "icon": "package-x",
+      "target": "konsole -e sh -c 'pacman -Qdtq || echo No orphans; echo; read -p \"Press Enter to close\" _'" },
+    { "id": "arch-news", "name": "Arch Linux news", "kind": "url", "icon": "newspaper",
+      "target": "https://archlinux.org/news/" },
+    { "id": "aur", "name": "Search the AUR", "kind": "url", "icon": "search", "target": "https://aur.archlinux.org/packages" }
+  ],
+  "widgets": [
+    { "id": "updates", "name": "Waiting updates",
+      "command": "if command -v checkupdates >/dev/null; then n=$(checkupdates 2>/dev/null | wc -l); echo \"$n package updates waiting\"; else echo 'Install pacman-contrib to count updates'; fi",
+      "interval_secs": 1800 }
+  ]
+}

@@ -1,0 +1,46 @@
+[package]
+name = "nexus"
+version = "0.1.0"
+description = "A productivity hub for the Linux desktop"
+authors = ["Praneeth"]
+license = "MIT"
+edition = "2021"
+rust-version = "1.80"
+
+[lib]
+name = "nexus_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2.8", features = [] }
+
+[dependencies]
+tauri = { version = "2.13", features = ["tray-icon", "image-png", "protocol-asset"] }
+tauri-plugin-single-instance = "2.5"
+tauri-plugin-opener = "2.7"
+tauri-plugin-dialog = "2.9"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rusqlite = { version = "0.44", features = ["bundled"] }
+keyring = "4"
+sysinfo = "0.40"
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "stream", "json"] }
+zbus = "5"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "process", "sync", "io-util"] }
+futures-util = "0.3"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+uuid = { version = "1", features = ["v4"] }
+arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
+dirs = "6"
+shlex = "1"
+log = "0.4"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["net", "io-util"] }
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+opt-level = 3
+panic = "abort"
