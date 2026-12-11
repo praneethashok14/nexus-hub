@@ -1,4 +1,4 @@
-# Maintainer: Praneeth <praneethashok14@gmail.com>
+# Maintainer: Praneeth Ashok Kumar <praneethashok14@gmail.com>
 pkgname=nexus-hub
 _pkgname=nexus
 pkgver=0.1.0
