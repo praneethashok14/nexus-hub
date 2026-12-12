@@ -17,7 +17,118 @@ pub struct Settings {
     pub clipboard: ClipboardSettings,
     pub startup: Startup,
     pub search: SearchSettings,
+    pub notch: NotchSettings,
     pub disabled_extensions: Vec<String>,
+}
+
+/// NEXUS Notch: the Dynamic Island-style bar at the top of the screen.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(default)]
+pub struct NotchSettings {
+    pub enabled: bool,
+    /// "center" | "left" | "right"
+    pub position: String,
+    /// Monitor connector/model name, or "" to let KWin pick (the active screen).
+    pub monitor: String,
+    /// Gap from the top edge, in pixels.
+    pub margin_top: i32,
+    /// Keep clear of a top panel (true) or sit over it (false).
+    pub respect_panels: bool,
+    /// Stay visible above full-screen windows.
+    pub over_fullscreen: bool,
+    /// "hover" (expand when the pointer rests on it) | "click"
+    pub expand_on: String,
+    /// Seconds after the pointer leaves before it shrinks back.
+    pub collapse_delay_secs: f32,
+    pub features: NotchFeatures,
+    /// "smooth" | "reduced" | "off"
+    pub animations: String,
+    /// 0.5 (fast) … 2.0 (slow)
+    pub animation_speed: f32,
+    /// "nexus" (follow NEXUS theme) | "light" | "dark"
+    pub theme: String,
+    /// "compact" | "regular" | "large"
+    pub size: String,
+    /// Glass strength 0..100 (0 = solid).
+    pub translucency: u8,
+    pub accent_glow: bool,
+    /// "system" | "12h" | "24h"
+    pub clock_format: String,
+    pub show_seconds: bool,
+    pub show_date: bool,
+    pub show_battery: bool,
+    pub show_battery_percent: bool,
+    pub notification_secs: u32,
+    pub critical_only_when_dnd: bool,
+    pub media_events: bool,
+    pub shelf: ShelfSettings,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(default)]
+pub struct NotchFeatures {
+    pub media: bool,
+    pub notifications: bool,
+    pub clipboard: bool,
+    pub ai: bool,
+    pub system: bool,
+    pub shortcuts: bool,
+    pub shelf: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(default)]
+pub struct ShelfSettings {
+    /// Open the Shelf when something is dragged onto the Notch.
+    pub expand_on_drag: bool,
+    /// Take an item off the Shelf after it was dropped somewhere else.
+    pub remove_after_drop: bool,
+    /// Show the item count on the collapsed Notch.
+    pub show_count: bool,
+    pub max_items: u32,
+}
+
+impl Default for NotchFeatures {
+    fn default() -> Self {
+        Self { media: true, notifications: true, clipboard: true, ai: true, system: true, shortcuts: true, shelf: true }
+    }
+}
+
+impl Default for ShelfSettings {
+    fn default() -> Self {
+        Self { expand_on_drag: true, remove_after_drop: true, show_count: true, max_items: 50 }
+    }
+}
+
+impl Default for NotchSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            position: "center".into(),
+            monitor: String::new(),
+            margin_top: 6,
+            respect_panels: true,
+            over_fullscreen: false,
+            expand_on: "hover".into(),
+            collapse_delay_secs: 0.8,
+            features: NotchFeatures::default(),
+            animations: "smooth".into(),
+            animation_speed: 1.0,
+            theme: "dark".into(),
+            size: "regular".into(),
+            translucency: 70,
+            accent_glow: true,
+            clock_format: "system".into(),
+            show_seconds: false,
+            show_date: false,
+            show_battery: true,
+            show_battery_percent: true,
+            notification_secs: 6,
+            critical_only_when_dnd: true,
+            media_events: true,
+            shelf: ShelfSettings::default(),
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -75,6 +186,34 @@ pub struct Ai {
     pub default_provider: String,
     pub providers: BTreeMap<String, ProviderConfig>,
     pub max_tokens: u32,
+    pub tools: AiTools,
+}
+
+/// Tools the AI may use (like the Ollama app's web search, or Alpaca's tools).
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(default)]
+pub struct AiTools {
+    /// Tools switched on for new chats. Each chat can change its own set.
+    pub enabled: Vec<String>,
+    /// "duckduckgo" (no account) | "searxng" (your instance) | "ollama" (ollama.com web search, needs a key)
+    pub search_engine: String,
+    pub searxng_url: String,
+    /// Tool rounds per answer before the model must reply.
+    pub max_rounds: u32,
+    /// Let "Read web page" open addresses on this computer or the local network.
+    pub allow_local_urls: bool,
+}
+
+impl Default for AiTools {
+    fn default() -> Self {
+        Self {
+            enabled: ["web_search", "web_fetch", "current_datetime", "system_info", "media"].iter().map(|s| s.to_string()).collect(),
+            search_engine: "duckduckgo".into(),
+            searxng_url: String::new(),
+            max_rounds: 6,
+            allow_local_urls: false,
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -154,7 +293,7 @@ impl Default for Ai {
         for p in crate::ai::providers::ALL {
             providers.insert(p.id().to_string(), p.default_config());
         }
-        Self { default_provider: "ollama_local".into(), providers, max_tokens: 4096 }
+        Self { default_provider: "ollama_local".into(), providers, max_tokens: 4096, tools: AiTools::default() }
     }
 }
 
@@ -182,6 +321,7 @@ impl Default for Settings {
             clipboard: ClipboardSettings::default(),
             startup: Startup::default(),
             search: SearchSettings::default(),
+            notch: NotchSettings::default(),
             disabled_extensions: vec![],
         }
     }
@@ -210,6 +350,37 @@ impl Settings {
         }
         self.clipboard.max_items = self.clipboard.max_items.clamp(10, 5000);
         self.clipboard.poll_ms = self.clipboard.poll_ms.clamp(250, 10_000);
+        self.ai.tools.enabled.retain(|t| crate::ai::tools::ALL.contains(&t.as_str()));
+        self.ai.tools.enabled.dedup();
+        if !["duckduckgo", "searxng", "ollama"].contains(&self.ai.tools.search_engine.as_str()) {
+            self.ai.tools.search_engine = "duckduckgo".into();
+        }
+        self.ai.tools.max_rounds = self.ai.tools.max_rounds.clamp(1, 20);
+        let n = &mut self.notch;
+        if !["center", "left", "right"].contains(&n.position.as_str()) {
+            n.position = "center".into();
+        }
+        if !["hover", "click"].contains(&n.expand_on.as_str()) {
+            n.expand_on = "hover".into();
+        }
+        if !["smooth", "reduced", "off"].contains(&n.animations.as_str()) {
+            n.animations = "smooth".into();
+        }
+        if !["nexus", "light", "dark"].contains(&n.theme.as_str()) {
+            n.theme = "dark".into();
+        }
+        if !["compact", "regular", "large"].contains(&n.size.as_str()) {
+            n.size = "regular".into();
+        }
+        if !["system", "12h", "24h"].contains(&n.clock_format.as_str()) {
+            n.clock_format = "system".into();
+        }
+        n.margin_top = n.margin_top.clamp(0, 200);
+        n.collapse_delay_secs = n.collapse_delay_secs.clamp(0.0, 10.0);
+        n.animation_speed = n.animation_speed.clamp(0.5, 2.0);
+        n.translucency = n.translucency.min(100);
+        n.notification_secs = n.notification_secs.clamp(2, 60);
+        n.shelf.max_items = n.shelf.max_items.clamp(1, 500);
         self
     }
 
@@ -262,5 +433,24 @@ mod tests {
         let s = Settings::load(&db);
         assert_eq!(s.theme, "light");
         assert_eq!(s.ai.providers.len(), crate::ai::providers::ALL.len());
+        // Settings from 0.1.x have no "notch" key: it gets the defaults.
+        assert!(s.notch.enabled);
+        assert_eq!(s.notch.position, "center");
+        assert!(s.notch.features.shelf);
+    }
+
+    #[test]
+    fn notch_values_are_checked() {
+        let db = Db::open_in_memory().unwrap();
+        let mut s = Settings::load(&db);
+        s.notch.position = "middle".into();
+        s.notch.margin_top = -5;
+        s.notch.shelf.max_items = 0;
+        s.notch.clock_format = "36h".into();
+        let s = s.save(&db).unwrap();
+        assert_eq!(s.notch.position, "center");
+        assert_eq!(s.notch.margin_top, 0);
+        assert_eq!(s.notch.shelf.max_items, 1);
+        assert_eq!(s.notch.clock_format, "system");
     }
 }

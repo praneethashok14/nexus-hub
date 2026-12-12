@@ -2,11 +2,12 @@
   import { onMount, tick } from "svelte";
   import { save as saveDialog } from "@tauri-apps/plugin-dialog";
   import { app } from "../lib/state.svelte";
-  import { api, errText, type Conversation, type Message, type ProviderInfo, type Extension } from "../lib/api";
+  import { api, errText, parseToolActivity, applyToolEvent, type Conversation, type Message, type ProviderInfo, type Extension, type ToolInfo, type ToolActivity } from "../lib/api";
   import { renderMarkdown } from "../lib/markdown";
   import { ago } from "../lib/format";
   import { confirmAsk } from "../lib/dialogs";
   import Icon from "../components/Icon.svelte";
+  import ToolCalls from "../components/ToolActivity.svelte";
 
   let { active }: { active: boolean } = $props();
 
@@ -24,6 +25,12 @@
   let showSystem = $state(false);
   let editingTitle = $state(false);
   let prompts = $state<{ name: string; prompt: string; ext: string }[]>([]);
+  let toolInfo = $state<ToolInfo[]>([]);
+  let showTools = $state(false);
+  let liveTools = $state<ToolActivity[]>([]);
+  let notice = $state("");
+  // Tools for a chat that doesn't exist yet (null: the defaults from Settings).
+  let pendingTools = $state<string[] | null>(null);
   let scroller: HTMLDivElement;
   let composer: HTMLTextAreaElement;
 
@@ -34,6 +41,21 @@
   const providerId = $derived(current?.provider ?? pending.provider);
   const model = $derived(current?.model ?? pending.model);
   const systemPrompt = $derived(current?.system_prompt ?? pending.system_prompt);
+  const chatTools = $derived((current ? current.tools : pendingTools) ?? app.settings?.ai.tools.enabled ?? []);
+  const customTools = $derived((current ? current.tools : pendingTools) != null);
+
+  async function setTools(list: string[] | null) {
+    if (current) {
+      current.tools = list;
+      await app.attempt(() => api.chatSetTools(current!.id, list));
+    } else pendingTools = list;
+  }
+
+  function toggleTool(id: string, on: boolean) {
+    const next = on ? [...new Set([...chatTools, id])] : chatTools.filter((t) => t !== id);
+    setTools(toolInfo.map((t) => t.id).filter((t) => next.includes(t)));
+  }
+
   const providerName = (id: string) => providers.find((p) => p.id === id)?.name ?? id;
 
   async function refreshList() {
@@ -47,6 +69,9 @@
     messages = [];
     streamText = "";
     pending = { provider: pid, model: s.ai.providers[pid]?.model ?? "", system_prompt: "" };
+    pendingTools = null;
+    liveTools = [];
+    notice = "";
     showSystem = false;
     loadModels(pid);
     tick().then(() => composer?.focus());
@@ -121,19 +146,30 @@
     if (!current) {
       const c = await app.attempt(() => api.chatCreate(pending.provider, pending.model, pending.system_prompt));
       if (!c) return;
+      if (pendingTools !== null) {
+        await api.chatSetTools(c.id, pendingTools).catch(() => {});
+        c.tools = pendingTools;
+      }
       current = c;
     }
     const id = current.id;
     if (text.trim()) {
-      messages.push({ id: -Date.now(), role: "user", content: text.trim(), provider: "", model: "", error: false, created_at: Date.now() / 1000 });
+      messages.push({ id: -Date.now(), role: "user", content: text.trim(), provider: "", model: "", error: false, created_at: Date.now() / 1000, tools: "" });
     }
     draft = "";
     streaming = true;
     streamText = "";
+    liveTools = [];
+    notice = "";
     await scrollDown();
     try {
       await api.chatSend(id, text, (ev) => {
         if (current?.id !== id) return;
+        if (applyToolEvent(liveTools, ev)) {
+          scrollDown();
+          return;
+        }
+        if (ev.type === "notice") notice = ev.text;
         if (ev.type === "delta") {
           streamText += ev.text;
           const nearBottom = scroller && scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 120;
@@ -148,6 +184,7 @@
         const r = await api.chatGet(id).catch(() => null);
         if (r) [current, messages] = r;
         streamText = "";
+        liveTools = [];
         scrollDown();
       }
       refreshList();
@@ -242,6 +279,7 @@
 
   onMount(async () => {
     providers = await api.aiProviders();
+    toolInfo = await api.aiToolsList().catch(() => []);
     if (!current && !app.openChatId) newChat();
   });
 </script>
@@ -285,6 +323,7 @@
         {#each models[providerId] ?? [] as m}<option value={m}></option>{/each}
       </datalist>
       <button class="ghost icon" title="Reload models" onclick={() => loadModels(providerId, true)}><Icon name="RefreshCw" size={16} /></button>
+      <button class="ghost tools-btn" class:active={showTools} title="Tools this chat may use" onclick={() => (showTools = !showTools)}><Icon name="Wrench" size={16} /> {chatTools.length}</button>
       <button class="ghost icon" class:active={showSystem} title="System prompt" onclick={() => (showSystem = !showSystem)}><Icon name="Settings2" size={16} /></button>
       {#if current}
         <button class="ghost icon" title="Rename" onclick={() => (editingTitle = true)}><Icon name="Pencil" size={16} /></button>
@@ -293,6 +332,22 @@
     </div>
     {#if modelsError && !(models[providerId]?.length)}
       <div class="notice small">{modelsError}</div>
+    {/if}
+    {#if showTools}
+      <div class="system tool-pick">
+        <div class="row small muted">
+          <span class="grow">Tools the AI may use in this chat. {customTools ? "Chosen for this chat." : "Using your defaults from Settings."}</span>
+          {#if customTools}<button class="ghost small" onclick={() => setTools(null)}>Use defaults</button>{/if}
+        </div>
+        <div class="tool-grid">
+          {#each toolInfo as t (t.id)}
+            <label class="tool-opt" title={t.description + (t.private ? " · Sends this computer's data to the AI provider" : "")}>
+              <input type="checkbox" checked={chatTools.includes(t.id)} onchange={(e) => toggleTool(t.id, e.currentTarget.checked)} />
+              <span>{t.name}{#if t.asks_first}&nbsp;<span class="muted">(asks first)</span>{/if}</span>
+            </label>
+          {/each}
+        </div>
+      </div>
     {/if}
     {#if showSystem}
       <div class="system">
@@ -319,7 +374,7 @@
           {#if m.error}
             <div class="bubble selectable"><Icon name="CircleAlert" size={16} /> {m.content}</div>
           {:else if m.role === "assistant"}
-            <div class="bubble md">{@html renderMarkdown(m.content)}</div>
+            <div class="bubble md"><ToolCalls items={parseToolActivity(m.tools)} />{@html renderMarkdown(m.content)}</div>
           {:else}
             <div class="bubble selectable plain">{m.content}</div>
           {/if}
@@ -337,8 +392,10 @@
       {#if streaming}
         <div class="msg assistant">
           <div class="who small muted">{providerName(providerId)}{model ? ` · ${model}` : ""}</div>
+          {#if notice}<div class="small muted">{notice}</div>{/if}
           <div class="bubble md">
-            {#if streamText}{@html renderMarkdown(streamText)}{:else}<span class="muted">Thinking…</span>{/if}
+            <ToolCalls items={liveTools} />
+            {#if streamText}{@html renderMarkdown(streamText)}{:else}{#if !liveTools.length}<span class="muted">Thinking…</span>{/if}{/if}
           </div>
         </div>
       {/if}
@@ -373,6 +430,10 @@
   .notice { padding: 6px 20px; background: color-mix(in srgb, var(--warn) 14%, transparent); border-bottom: 1px solid var(--border); }
   .system { padding: 8px 20px; border-bottom: 1px solid var(--border); background: var(--surface); }
   .system textarea { width: 100%; }
+  .tools-btn { gap: 4px; padding: 0 8px; }
+  .tool-pick { display: flex; flex-direction: column; gap: 6px; }
+  .tool-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 4px 12px; }
+  .tool-opt { display: flex; gap: 6px; align-items: center; cursor: pointer; }
   .messages { flex: 1; overflow-y: auto; padding: 16px 20px; display: flex; flex-direction: column; gap: 14px; }
   .msg { max-width: 860px; width: 100%; margin: 0 auto; display: flex; flex-direction: column; gap: 4px; }
   .msg.user .bubble { background: color-mix(in srgb, var(--accent) 12%, var(--surface)); }

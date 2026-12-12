@@ -83,6 +83,27 @@ const MIGRATIONS: &[&str] = &[
         last_used INTEGER NOT NULL
     );
     "#,
+    // 3: NEXUS Notch Shelf. Files are stored as references (path), never copied.
+    r#"
+    CREATE TABLE shelf (
+        id TEXT PRIMARY KEY,
+        kind TEXT NOT NULL,
+        path TEXT NOT NULL DEFAULT '',
+        text TEXT NOT NULL DEFAULT '',
+        name TEXT NOT NULL,
+        mime TEXT NOT NULL DEFAULT '',
+        size INTEGER NOT NULL DEFAULT 0,
+        is_dir INTEGER NOT NULL DEFAULT 0,
+        sort INTEGER NOT NULL DEFAULT 0,
+        added_at INTEGER NOT NULL
+    );
+    "#,
+    // 4: AI tools. conversations.tools is the chat's tool list as JSON (NULL means
+    // the defaults from Settings); messages.tools is the tool activity shown in a reply.
+    r#"
+    ALTER TABLE conversations ADD COLUMN tools TEXT;
+    ALTER TABLE messages ADD COLUMN tools TEXT NOT NULL DEFAULT '';
+    "#,
 ];
 
 pub fn data_dir() -> PathBuf {

@@ -7,9 +7,13 @@ pub mod commands;
 pub mod db;
 pub mod desktop;
 pub mod extensions;
+pub mod media;
+pub mod notch;
+pub mod notifications;
 pub mod search;
 pub mod secrets;
 pub mod settings;
+pub mod shelf;
 pub mod sysmon;
 
 use commands::AppState;
@@ -35,7 +39,7 @@ fn cli_request(args: &[String]) -> Option<(String, String)> {
     None
 }
 
-fn show_main(app: &AppHandle) {
+pub(crate) fn show_main(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.unminimize();
         let _ = w.show();
@@ -56,7 +60,7 @@ fn handle_cli(app: &AppHandle, args: &[String]) {
 
 /// Nexus Search: the small floating window (Meta+Space). Pressing the shortcut
 /// again while it's open closes it.
-fn toggle_search(app: &AppHandle) {
+pub(crate) fn toggle_search(app: &AppHandle) {
     let Some(w) = app.get_webview_window("search") else { return };
     if w.is_visible().unwrap_or(false) {
         let _ = w.hide();
@@ -120,8 +124,9 @@ pub fn run() {
             let handle = app.handle().clone();
             let show = MenuItem::with_id(app, "show", "Show NEXUS", true, None::<&str>)?;
             let search = MenuItem::with_id(app, "search", "Nexus Search", true, None::<&str>)?;
+            let notch_item = MenuItem::with_id(app, "notch", "Show/Hide NEXUS Notch", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&show, &search, &quit])?;
+            let menu = Menu::with_items(app, &[&show, &search, &notch_item, &quit])?;
             TrayIconBuilder::with_id("nexus")
                 .icon(app.default_window_icon().cloned().expect("icon"))
                 .tooltip("NEXUS")
@@ -130,6 +135,15 @@ pub fn run() {
                 .on_menu_event(|app, ev| match ev.id().as_ref() {
                     "show" => show_main(app),
                     "search" => toggle_search(app),
+                    "notch" => {
+                        let st = app.state::<AppState>();
+                        let mut s = settings::Settings::load(&st.db);
+                        s.notch.enabled = !s.notch.enabled;
+                        if let Ok(saved) = s.save(&st.db) {
+                            notch::sync(app, &saved);
+                            let _ = app.emit("settings-changed", &saved);
+                        }
+                    }
                     "quit" => app.exit(0),
                     _ => {}
                 })
@@ -155,6 +169,10 @@ pub fn run() {
             }
             clipboard::start_watcher(handle.clone(), db.clone(), Arc::new(AtomicBool::new(false)));
             automation::start_engine(handle.clone(), db.clone());
+            // NEXUS Notch: its own window, independent of the Dashboard.
+            media::start_watcher(handle.clone());
+            notifications::start_watcher(handle.clone());
+            notch::sync(&handle, &s);
             if args.iter().any(|a| a == "--search") {
                 // Give the search page a moment to load before showing it.
                 let h = handle.clone();
@@ -169,7 +187,9 @@ pub fn run() {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
                 let state = window.state::<AppState>();
-                if window.label() == "search" || settings::Settings::load(&state.db).startup.close_to_tray {
+                let s = settings::Settings::load(&state.db);
+                // With the Notch on, closing the Dashboard keeps NEXUS (and the Notch) running.
+                if window.label() != "main" || s.startup.close_to_tray || s.notch.enabled {
                     let _ = window.hide();
                 } else {
                     // The hidden search window would otherwise keep NEXUS running.
@@ -199,6 +219,9 @@ pub fn run() {
             commands::chat_truncate,
             commands::chat_stop,
             commands::chat_send,
+            commands::chat_set_tools,
+            commands::chat_tool_confirm,
+            commands::ai_tools_list,
             commands::sys_snapshot,
             commands::sys_processes,
             commands::sys_kill,
@@ -245,6 +268,26 @@ pub fn run() {
             commands::ext_open_folder,
             commands::data_clear,
             commands::data_export,
+            notch::commands::notch_status,
+            notch::commands::notch_net,
+            notch::commands::notch_input_region,
+            notch::commands::notch_keyboard,
+            notch::commands::notch_monitors,
+            notch::commands::notch_open,
+            notch::commands::media_state,
+            notch::commands::media_control,
+            notch::commands::media_art,
+            notch::commands::notif_list,
+            notch::commands::notif_dismiss,
+            notch::commands::notif_clear,
+            notch::commands::notif_dnd,
+            notch::commands::shelf_list,
+            notch::commands::shelf_add_files,
+            notch::commands::shelf_add_text,
+            notch::commands::shelf_remove,
+            notch::commands::shelf_clear,
+            notch::commands::shelf_reorder,
+            notch::commands::shelf_reveal,
         ])
         .run(tauri::generate_context!())
         .expect("error while running NEXUS");

@@ -1,10 +1,11 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "NEXUS main window: its own commands, events, and file dialogs.",
+  "description": "NEXUS windows (Dashboard, Nexus Search, Notch): their own commands, events, and file dialogs.",
   "windows": [
     "main",
-    "search"
+    "search",
+    "notch"
   ],
   "permissions": [
     "core:default",

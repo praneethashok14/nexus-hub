@@ -5,17 +5,19 @@ NEXUS is a desktop productivity app for CachyOS / Arch with KDE Plasma. It has a
 and clean (like a normal KDE app): it follows the system light/dark setting, with
 an optional manual theme, accent colour and compact/comfortable density.
 
-## One app, two interfaces
+## One app, two interfaces (and the Notch)
 
-NEXUS is a single program with two windows run by the same Rust process:
+NEXUS is a single program with windows run by the same Rust process:
 
 - **Dashboard**: the main window with the nine sections.
 - **Nexus Search**: a small frameless, always-on-top window (label `search`) opened by
   Meta+Space (`nexus --search`). It is created hidden at start and only shown/hidden,
   so it opens instantly when NEXUS is in the tray.
 
-Both windows load the same frontend bundle (`main.ts` mounts `SearchApp` or `App` by
-window label) and call the same Tauri commands, so they share one database, one
+- **NEXUS Notch** (0.2.0): label `notch`, see below.
+
+All windows load the same frontend bundle (`main.ts` mounts `SearchApp`, `NotchApp` or
+`App` by window label) and call the same Tauri commands, so they share one database, one
 settings document, one AI backend (providers, wallet keys, models), one command
 registry and one extension registry. There is no second process and no second
 settings or credential store. If NEXUS isn't running, `nexus --search` starts it with
@@ -56,6 +58,52 @@ but it is a normal Arch package that runs fine on Plasma and needs nothing from 
 | Clipboard | `arboard` with Wayland data-control, so history works in the background on KWin |
 | Packaging | `PKGBUILD` that builds with cargo + npm, `.desktop` file, icon, CI that builds the Arch package |
 
+## NEXUS Notch
+
+A third window of the same process (`notch.rs`, frontend in `src/notch/`). It is a
+fixed, transparent, undecorated 760×520 canvas; the pill is drawn and animated in
+HTML/CSS inside it, and the frontend reports the pill's rectangles so only they take
+input (`gdk_window_input_shape_combine_region`); the rest of the canvas lets clicks
+through.
+
+- Placement: on Wayland it becomes a layer-shell surface (namespace `nexus-notch`,
+  layer TOP or OVERLAY, anchored top/left/right, exclusive zone 0 or -1, keyboard NONE
+  or ON_DEMAND). `libgtk-layer-shell.so.0` is loaded at runtime with `libloading`,
+  because the gtk-layer-shell crate is tied to an older gtk-rs than Tauri 2.
+  Without it (or on X11) the window is a dock-type window placed at the top.
+- Focus: keyboard mode is NONE while collapsed or hover-expanded; ON_DEMAND once
+  expanded so a click (e.g. into the AI box) can take focus. It never grabs on its own.
+- Data: `media.rs` (MPRIS over zbus, art as data URLs), `notifications.rs` (a D-Bus
+  monitor on `org.freedesktop.Notifications.Notify`, KDE's `Inhibited` for DND),
+  battery from `/sys/class/power_supply`, clock format from `plasma-localerc` and the
+  Digital Clock's `use24hFormat`, network from sysfs + NetworkManager.
+- Shelf (`shelf.rs`, table `shelf`): file references (absolute paths) and text, never
+  copies. Drag in: Tauri's native file drop events and HTML5 text drops. Drag out:
+  HTML5 drag with `text/uri-list` (RFC 8089 file URIs) or `text/plain`; the item is
+  removed only when `dragend` reports a real drop (`dropEffect != "none"`).
+- Settings live in `Settings.notch`; `settings_set` re-places the window when its
+  position settings change.
+
+## AI tools
+
+`ai/tools.rs` defines the tools (name, description, JSON-schema parameters) and runs
+them; `ai/providers.rs` turns them into each provider's format (Ollama/OpenAI/DeepSeek
+`tools` + `tool_calls`, Anthropic `tool_use`/`tool_result`, Gemini
+`functionDeclarations`/`functionCall`, echoing Gemini's raw part so its thought
+signature survives) and parses tool calls out of the stream. `commands::run_chat` is
+the loop: stream a reply; if it asked for tools, run them (emitting
+`tool_start`/`tool_end`, or `tool_confirm` for Run command, answered by
+`chat_tool_confirm`), add the results to the history and ask again, up to
+`ai.tools.max_rounds`; the last round offers no tools so the model must answer. If a
+model rejects tools the chat continues without them and shows a notice. A chat's
+tools are `conversations.tools` (NULL = defaults from `ai.tools.enabled`); the calls
+made for a reply are saved in `messages.tools` and shown above it.
+
+Web search: DuckDuckGo's HTML endpoint, SearXNG JSON, or `ollama.com/api/web_search`
+(key in the wallet as `ollama_web`). Web fetch: reqwest with a redirect policy and a
+DNS check that refuse local and private addresses unless allowed, HTML reduced to text,
+capped at 14,000 characters.
+
 ## Layout
 
 ```
@@ -73,6 +121,11 @@ NEXUS/
     src/clipboard.rs    history watcher + Klipper import
     src/automation.rs   rules engine (trigger -> action) with a log
     src/extensions.rs   manifest-based extensions
+    src/notch.rs        NEXUS Notch window: layer-shell, input region, status, commands
+    src/media.rs        MPRIS players
+    src/notifications.rs KDE / freedesktop notifications for the Notch
+    src/shelf.rs        Shelf items (file references and text)
+    src/ai/tools.rs     AI tools (web search, web fetch, system, media, files, commands)
   src/                  Svelte frontend, one component per section
   aur/PKGBUILD
 ```
@@ -125,7 +178,8 @@ button checks each one.
 ## Privacy
 
 No telemetry. Nothing leaves the computer except chat requests to the provider
-you picked. Clipboard history stays local and can be paused or turned off.
+you picked and the web searches/page reads the AI makes with tools you turned on.
+Tools that share local data (file names, clipboard, command output) are off by default. Clipboard history stays local and can be paused or turned off.
 
 ## Milestones
 
@@ -133,3 +187,4 @@ you picked. Clipboard history stays local and can be paused or turned off.
 2. AI Chat with all six providers.
 3. Home, System Monitor, Quick Actions, Command Palette, Clipboard.
 4. Automation, Extensions, packaging (PKGBUILD, CI, AUR-SUBMIT.md), tests.
+5. 0.2.0: NEXUS Notch with Shelf, AI tools.

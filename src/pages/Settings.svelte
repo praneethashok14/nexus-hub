@@ -1,7 +1,7 @@
 <script lang="ts">
   import { save as saveDialog } from "@tauri-apps/plugin-dialog";
   import { app, SECTIONS } from "../lib/state.svelte";
-  import { api, errText, type AppInfo, type ProviderInfo } from "../lib/api";
+  import { api, errText, type AppInfo, type ProviderInfo, type NotchStatus, type NotchFeature, type ToolInfo } from "../lib/api";
   import { confirmAsk } from "../lib/dialogs";
   import Icon from "../components/Icon.svelte";
 
@@ -11,6 +11,7 @@
     { id: "sidebar", label: "Sidebar", icon: "PanelLeftOpen" },
     { id: "ai", label: "AI providers", icon: "Bot" },
     { id: "search", label: "Nexus Search", icon: "Search" },
+    { id: "notch", label: "NEXUS Notch", icon: "Sparkles" },
     { id: "clipboard", label: "Clipboard", icon: "Clipboard" },
     { id: "startup", label: "Startup", icon: "Rocket" },
     { id: "data", label: "Data and privacy", icon: "Database" },
@@ -26,6 +27,39 @@
   let busy = $state<Record<string, boolean>>({});
   let engines = $state<{ id: string; name: string }[]>([]);
   let indexed = $state("");
+  let monitors = $state<string[]>([]);
+  let notchInfo = $state<NotchStatus | null>(null);
+  const NOTCH_FEATURES: { id: NotchFeature; label: string; hint: string }[] = [
+    { id: "media", label: "Now playing", hint: "Track, artwork and controls for any MPRIS player" },
+    { id: "notifications", label: "Notifications", hint: "Pop up incoming KDE notifications" },
+    { id: "shelf", label: "Shelf", hint: "Drag files and text onto the Notch, drag them out later" },
+    { id: "clipboard", label: "Clipboard", hint: "Recent NEXUS clipboard history" },
+    { id: "ai", label: "Ask AI", hint: "Quick questions with your default provider and model" },
+    { id: "system", label: "System", hint: "Battery, CPU, memory and network" },
+    { id: "shortcuts", label: "NEXUS shortcuts", hint: "Search, Dashboard, sections and favourite actions" },
+  ];
+  $effect(() => {
+    if (active && tab === "notch") {
+      api.notchMonitors().then((m) => (monitors = m)).catch(() => {});
+      api.notchStatus().then((st) => (notchInfo = st)).catch(() => {});
+    }
+  });
+  let toolInfo = $state<ToolInfo[]>([]);
+  $effect(() => {
+    if (active && tab === "ai" && !toolInfo.length) {
+      api.aiToolsList().then((t) => (toolInfo = t)).catch(() => {});
+      api.aiKeyStatus("ollama_web").then((v) => (keyStatus["ollama_web"] = v)).catch((e) => (keyStatus["ollama_web"] = errText(e)));
+    }
+  });
+  function toggleDefaultTool(id: string, on: boolean) {
+    const t = app.settings!.ai.tools;
+    t.enabled = on ? [...new Set([...t.enabled, id])] : t.enabled.filter((x) => x !== id);
+    save();
+  }
+
+  async function resetNotch() {
+    app.settings = (await app.attempt(() => api.settingsReset("notch"))) ?? app.settings;
+  }
   async function reindex() {
     indexed = "Indexing…";
     try {
@@ -97,7 +131,7 @@
     const p = await saveDialog({ defaultPath: "nexus-export.json", filters: [{ name: "JSON", extensions: ["json"] }] });
     if (p) await app.attempt(() => api.dataExport(p), "Exported");
   }
-  async function clearData(what: "chats" | "clipboard" | "recent_apps", label: string) {
+  async function clearData(what: "chats" | "clipboard" | "recent_apps" | "shelf", label: string) {
     if (!(await confirmAsk(`Delete all ${label}? This can't be undone.`))) return;
     await app.attempt(() => api.dataClear(what), `Deleted ${label}`);
   }
@@ -183,6 +217,44 @@
             <p class="danger-text small" style="margin-top: 8px">{info.wallet.Err}</p>
           {/if}
         </section>
+        <section class="card">
+          <h2>Tools</h2>
+          <p class="muted small">Tools let the AI look things up and act for you, like in the Ollama app or Alpaca. Choose the ones new chats start with; each chat can change them with the <Icon name="Wrench" size={13} /> button. Every tool call shows up in the reply. Your model has to support tool calling (for example Llama 3.1+, Qwen 3, Mistral, GPT, Claude, Gemini); if it doesn't, the chat goes on without tools.</p>
+          <div class="tool-grid">
+            {#each toolInfo as t (t.id)}
+              <label class="check" title={t.description}>
+                <input type="checkbox" checked={s.ai.tools.enabled.includes(t.id)} onchange={(e) => toggleDefaultTool(t.id, e.currentTarget.checked)} />
+                <span>{t.name}<br /><span class="muted small">{t.description}{t.private ? ". Sends this to your AI provider" : ""}{t.asks_first ? ". Always asks you first" : ""}</span></span>
+              </label>
+            {/each}
+          </div>
+          <div class="grid2" style="margin-top: 12px">
+            <label class="field"><span>Web search with</span>
+              <select bind:value={s.ai.tools.search_engine} onchange={save}>
+                <option value="duckduckgo">DuckDuckGo (no account needed)</option>
+                <option value="searxng">SearXNG (your own instance)</option>
+                <option value="ollama">Ollama web search (ollama.com key)</option>
+              </select>
+            </label>
+            <label class="field"><span>Tool rounds per reply</span><input type="number" min="1" max="20" bind:value={s.ai.tools.max_rounds} onchange={save} /></label>
+            {#if s.ai.tools.search_engine === "searxng"}
+              <label class="field wide"><span>SearXNG address (JSON output must be enabled)</span><input type="url" placeholder="https://searx.example.org" bind:value={s.ai.tools.searxng_url} onchange={save} /></label>
+            {/if}
+            {#if s.ai.tools.search_engine === "ollama"}
+              <div class="field wide">
+                <span class="muted small">ollama.com API key (also used to read pages)</span>
+                <div class="row">
+                  <input type="password" class="grow" placeholder={keyStatus["ollama_web"] === true ? "Saved in KDE Wallet. Paste a new key to replace it." : "Paste your ollama.com API key"} bind:value={keyInput["ollama_web"]} autocomplete="off" />
+                  <button onclick={() => saveKey("ollama_web")} disabled={!keyInput["ollama_web"]?.trim()}><Icon name="KeyRound" size={16} /> Save to wallet</button>
+                  {#if keyStatus["ollama_web"] === true}<button class="ghost danger" onclick={() => removeKey("ollama_web")}>Remove</button>{/if}
+                </div>
+                {#if typeof keyStatus["ollama_web"] === "string"}<span class="danger-text small">{keyStatus["ollama_web"]}</span>{/if}
+                <span class="small"><a href="https://ollama.com/settings/keys" target="_blank" rel="noreferrer" onclick={(e) => { e.preventDefault(); api.openTarget("https://ollama.com/settings/keys"); }}>Get a key</a></span>
+              </div>
+            {/if}
+            <label class="check wide"><input type="checkbox" bind:checked={s.ai.tools.allow_local_urls} onchange={save} /> Let “Read web pages” open addresses on this computer and your local network</label>
+          </div>
+        </section>
         {#each providers as p (p.id)}
           {@const c = s.ai.providers[p.id]}
           {#if c}
@@ -247,6 +319,99 @@
           <label class="check"><input type="checkbox" bind:checked={s.search.settings_pages} onchange={save} /> Show System Settings pages</label>
           <p class="muted small">AI answers use the provider and model from the AI providers tab; you can switch them for one question in the search window. If Meta+Space doesn't open it (for example because another app took the shortcut), go to System Settings → Keyboard → Shortcuts → NEXUS and set “Nexus Search”, or add a command shortcut for <code class="selectable">nexus --search</code>. Keeping NEXUS running in the tray (Startup tab) makes it open instantly.</p>
         </section>
+      {:else if tab === "notch"}
+        <section class="card col">
+          <label class="check"><input type="checkbox" bind:checked={s.notch.enabled} onchange={() => app.save(0)} /> <b>Show NEXUS Notch</b> at the top of the screen</label>
+          <p class="muted small">A Dynamic Island-style bar that always shows the time and battery and opens into music, notifications, the Shelf, clipboard, AI and system info. It works while the Dashboard is closed; with it on, closing the Dashboard keeps NEXUS running. The tray menu can show or hide it too.</p>
+          {#if notchInfo && s.notch.enabled}
+            <p class="small muted">Window: {notchInfo.window.mode === "layer-shell" ? "Wayland layer-shell (native)" : notchInfo.window.mode === "x11" ? "X11 dock window" : notchInfo.window.mode === "fallback" ? "regular window (gtk-layer-shell isn't installed or KWin doesn't offer layer-shell)" : "starting…"}</p>
+          {/if}
+          {#if !s.startup.autostart}
+            <label class="check"><input type="checkbox" checked={false} onchange={() => { s.startup.autostart = true; s.startup.start_hidden = true; app.save(0); }} /> Start NEXUS at login (in the tray) so the Notch is always there</label>
+          {/if}
+        </section>
+        {#if s.notch.enabled}
+          <section class="card col">
+            <h2>Position</h2>
+            <div class="grid2">
+              <label class="field"><span>Where</span>
+                <select bind:value={s.notch.position} onchange={() => app.save(0)}>
+                  <option value="center">Top centre</option><option value="left">Top left</option><option value="right">Top right</option>
+                </select>
+              </label>
+              <label class="field"><span>Screen</span>
+                <select bind:value={s.notch.monitor} onchange={() => app.save(0)}>
+                  <option value="">Active screen (KWin decides)</option>
+                  {#each monitors as m}<option value={m}>{m}</option>{/each}
+                  {#if s.notch.monitor && !monitors.includes(s.notch.monitor)}<option value={s.notch.monitor}>{s.notch.monitor} (not connected)</option>{/if}
+                </select>
+              </label>
+              <label class="field"><span>Gap from the top edge: {s.notch.margin_top}px</span><input type="range" min="0" max="40" bind:value={s.notch.margin_top} onchange={() => app.save(0)} /></label>
+            </div>
+            <label class="check"><input type="checkbox" bind:checked={s.notch.respect_panels} onchange={() => app.save(0)} /> Stay below a panel at the top of the screen (off: sit on top of it)</label>
+            <label class="check"><input type="checkbox" bind:checked={s.notch.over_fullscreen} onchange={() => app.save(0)} /> Show above full-screen apps and games</label>
+          </section>
+          <section class="card col">
+            <h2>Features</h2>
+            {#each NOTCH_FEATURES as f}
+              <label class="check"><input type="checkbox" bind:checked={s.notch.features[f.id]} onchange={save} /> {f.label} <span class="muted small">· {f.hint}</span></label>
+            {/each}
+          </section>
+          <section class="card col">
+            <h2>Behaviour and animation</h2>
+            <div class="grid2">
+              <label class="field"><span>Open it</span>
+                <select bind:value={s.notch.expand_on} onchange={save}><option value="hover">When the pointer rests on it</option><option value="click">When I click it</option></select>
+              </label>
+              <label class="field"><span>Shrink back after the pointer leaves: {s.notch.collapse_delay_secs.toFixed(1)} s</span><input type="range" min="0" max="5" step="0.1" bind:value={s.notch.collapse_delay_secs} onchange={save} /></label>
+              <label class="field"><span>Animations</span>
+                <select bind:value={s.notch.animations} onchange={save}><option value="smooth">Smooth (springy)</option><option value="reduced">Reduced (quick fades)</option><option value="off">Off</option></select>
+              </label>
+              <label class="field"><span>Animation speed: {s.notch.animation_speed <= 0.8 ? "fast" : s.notch.animation_speed >= 1.3 ? "slow" : "normal"}</span><input type="range" min="0.5" max="2" step="0.1" bind:value={s.notch.animation_speed} onchange={save} disabled={s.notch.animations === "off"} /></label>
+              <label class="field"><span>Show a notification for (seconds)</span><input type="number" min="2" max="60" bind:value={s.notch.notification_secs} onchange={save} /></label>
+            </div>
+            <label class="check"><input type="checkbox" bind:checked={s.notch.media_events} onchange={save} /> Pop up briefly when a new song starts</label>
+            <label class="check"><input type="checkbox" bind:checked={s.notch.critical_only_when_dnd} onchange={save} /> In Do Not Disturb, only pop up for critical notifications</label>
+            <p class="muted small">Plasma's “Animation speed: instant” turns the Notch's animations to reduced as well.</p>
+          </section>
+          <section class="card col">
+            <h2>Appearance</h2>
+            <div class="grid2">
+              <label class="field"><span>Theme</span>
+                <select bind:value={s.notch.theme} onchange={save}><option value="dark">Dark (classic island)</option><option value="light">Light</option><option value="nexus">Follow NEXUS / Plasma</option></select>
+              </label>
+              <label class="field"><span>Size</span>
+                <select bind:value={s.notch.size} onchange={save}><option value="compact">Compact</option><option value="regular">Regular</option><option value="large">Large</option></select>
+              </label>
+              <label class="field"><span>Translucency: {s.notch.translucency}%</span><input type="range" min="0" max="100" step="5" bind:value={s.notch.translucency} onchange={save} /></label>
+            </div>
+            <label class="check"><input type="checkbox" bind:checked={s.notch.accent_glow} onchange={save} /> Soft accent-colour glow when open</label>
+          </section>
+          <section class="card col">
+            <h2>Clock and battery</h2>
+            <div class="grid2">
+              <label class="field"><span>Clock</span>
+                <select bind:value={s.notch.clock_format} onchange={save}><option value="system">Like the system (Plasma clock / region)</option><option value="24h">24-hour</option><option value="12h">12-hour</option></select>
+              </label>
+            </div>
+            <label class="check"><input type="checkbox" bind:checked={s.notch.show_seconds} onchange={save} /> Show seconds</label>
+            <label class="check"><input type="checkbox" bind:checked={s.notch.show_date} onchange={save} /> Show the date</label>
+            <label class="check"><input type="checkbox" bind:checked={s.notch.show_battery} onchange={save} /> Show the battery (hidden by itself on computers without one)</label>
+            <label class="check"><input type="checkbox" bind:checked={s.notch.show_battery_percent} onchange={save} disabled={!s.notch.show_battery} /> …with the percentage</label>
+          </section>
+          <section class="card col">
+            <h2>Shelf</h2>
+            <label class="check"><input type="checkbox" bind:checked={s.notch.shelf.expand_on_drag} onchange={save} /> Open the drop area when I drag something onto the Notch</label>
+            <label class="check"><input type="checkbox" bind:checked={s.notch.shelf.remove_after_drop} onchange={save} /> Take an item off the Shelf once another app accepts it</label>
+            <label class="check"><input type="checkbox" bind:checked={s.notch.shelf.show_count} onchange={save} /> Show the number of items on the closed Notch</label>
+            <div class="grid2">
+              <label class="field"><span>Most items to keep</span><input type="number" min="1" max="500" bind:value={s.notch.shelf.max_items} onchange={save} /></label>
+            </div>
+            <p class="muted small">The Shelf remembers where your files are; it never copies, moves or deletes them. Text is kept in the NEXUS database. Items stay after a restart.</p>
+            <div class="row"><button class="danger" onclick={() => clearData("shelf", "Shelf items (your files are not touched)")}>Clear the Shelf</button></div>
+          </section>
+          <button onclick={resetNotch}><Icon name="RotateCcw" size={16} /> Reset Notch settings</button>
+        {/if}
       {:else if tab === "clipboard"}
         <section class="card col">
           <label class="check"><input type="checkbox" bind:checked={s.clipboard.enabled} onchange={save} /> Keep a clipboard history</label>
@@ -318,4 +483,6 @@
   input[type="color"] { width: 40px; height: 30px; border: 1px solid var(--border); border-radius: var(--radius); background: none; padding: 2px; }
   .keys { display: grid; grid-template-columns: 180px 1fr; gap: 4px 12px; }
   .keys span:nth-child(odd) { font-family: var(--mono); }
+  .tool-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 8px 16px; }
+  .tool-grid .check { align-items: flex-start; }
 </style>

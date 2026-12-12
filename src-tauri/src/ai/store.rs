@@ -13,6 +13,8 @@ pub struct Conversation {
     pub system_prompt: String,
     pub created_at: i64,
     pub updated_at: i64,
+    /// Tools this chat may use; None means the defaults from Settings.
+    pub tools: Option<Vec<String>>,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -24,6 +26,8 @@ pub struct Message {
     pub model: String,
     pub error: bool,
     pub created_at: i64,
+    /// Tool calls made while writing this reply (JSON list), empty when none.
+    pub tools: String,
 }
 
 fn row_conv(r: &rusqlite::Row) -> rusqlite::Result<Conversation> {
@@ -35,10 +39,11 @@ fn row_conv(r: &rusqlite::Row) -> rusqlite::Result<Conversation> {
         system_prompt: r.get(4)?,
         created_at: r.get(5)?,
         updated_at: r.get(6)?,
+        tools: r.get::<_, Option<String>>(7)?.and_then(|t| serde_json::from_str(&t).ok()),
     })
 }
 
-const CONV_COLS: &str = "id,title,provider,model,system_prompt,created_at,updated_at";
+const CONV_COLS: &str = "id,title,provider,model,system_prompt,created_at,updated_at,tools";
 
 pub fn list(db: &Db, query: &str, limit: i64) -> rusqlite::Result<Vec<Conversation>> {
     let conn = db.conn();
@@ -67,9 +72,10 @@ pub fn create(db: &Db, provider: &str, model: &str, system_prompt: &str) -> rusq
         system_prompt: system_prompt.into(),
         created_at: now(),
         updated_at: now(),
+        tools: None,
     };
     db.conn().execute(
-        &format!("INSERT INTO conversations({CONV_COLS}) VALUES(?1,?2,?3,?4,?5,?6,?7)"),
+        &format!("INSERT INTO conversations({CONV_COLS}) VALUES(?1,?2,?3,?4,?5,?6,?7,NULL)"),
         params![c.id, c.title, c.provider, c.model, c.system_prompt, c.created_at, c.updated_at],
     )?;
     Ok(c)
@@ -83,6 +89,13 @@ pub fn update(db: &Db, id: &str, title: &str, provider: &str, model: &str, syste
     Ok(())
 }
 
+/// Choose the chat's tools (None goes back to the defaults from Settings).
+pub fn set_tools(db: &Db, id: &str, tools: Option<&[String]>) -> rusqlite::Result<()> {
+    let json = tools.map(|t| serde_json::to_string(t).unwrap_or_else(|_| "[]".into()));
+    db.conn().execute("UPDATE conversations SET tools=?2 WHERE id=?1", params![id, json])?;
+    Ok(())
+}
+
 pub fn delete(db: &Db, id: &str) -> rusqlite::Result<()> {
     db.conn().execute("DELETE FROM conversations WHERE id=?1", [id])?;
     Ok(())
@@ -91,7 +104,7 @@ pub fn delete(db: &Db, id: &str) -> rusqlite::Result<()> {
 pub fn messages(db: &Db, id: &str) -> rusqlite::Result<Vec<Message>> {
     let conn = db.conn();
     let mut st = conn.prepare(
-        "SELECT id,role,content,provider,model,error,created_at FROM messages WHERE conversation_id=?1 ORDER BY id",
+        "SELECT id,role,content,provider,model,error,created_at,tools FROM messages WHERE conversation_id=?1 ORDER BY id",
     )?;
     let rows = st.query_map([id], |r| {
         Ok(Message {
@@ -102,16 +115,22 @@ pub fn messages(db: &Db, id: &str) -> rusqlite::Result<Vec<Message>> {
             model: r.get(4)?,
             error: r.get::<_, i64>(5)? != 0,
             created_at: r.get(6)?,
+            tools: r.get(7)?,
         })
     })?;
     rows.collect()
 }
 
 pub fn add_message(db: &Db, conv: &str, role: &str, content: &str, provider: &str, model: &str, error: bool) -> rusqlite::Result<i64> {
+    add_message_with_tools(db, conv, role, content, provider, model, error, "")
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn add_message_with_tools(db: &Db, conv: &str, role: &str, content: &str, provider: &str, model: &str, error: bool, tools: &str) -> rusqlite::Result<i64> {
     let conn = db.conn();
     conn.execute(
-        "INSERT INTO messages(conversation_id,role,content,provider,model,error,created_at) VALUES(?1,?2,?3,?4,?5,?6,?7)",
-        params![conv, role, content, provider, model, error as i64, now()],
+        "INSERT INTO messages(conversation_id,role,content,provider,model,error,created_at,tools) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
+        params![conv, role, content, provider, model, error as i64, now(), tools],
     )?;
     let id = conn.last_insert_rowid();
     conn.execute("UPDATE conversations SET updated_at=?2 WHERE id=?1", params![conv, now()])?;
@@ -168,6 +187,13 @@ mod tests {
         assert!(export_markdown(&db, &c.id).unwrap().contains("## Assistant"));
         truncate_from(&db, &c.id, m1 + 1).unwrap();
         assert_eq!(messages(&db, &c.id).unwrap().len(), 1);
+        assert_eq!(get(&db, &c.id).unwrap().unwrap().tools, None);
+        set_tools(&db, &c.id, Some(&["web_search".to_string()])).unwrap();
+        assert_eq!(get(&db, &c.id).unwrap().unwrap().tools, Some(vec!["web_search".to_string()]));
+        set_tools(&db, &c.id, None).unwrap();
+        assert_eq!(get(&db, &c.id).unwrap().unwrap().tools, None);
+        add_message_with_tools(&db, &c.id, "assistant", "It's sunny", "ollama_local", "llama3", false, r#"[{"name":"web_search"}]"#).unwrap();
+        assert!(messages(&db, &c.id).unwrap().last().unwrap().tools.contains("web_search"));
         delete(&db, &c.id).unwrap();
         assert!(get(&db, &c.id).unwrap().is_none());
         assert_eq!(db.conn().query_row("SELECT count(*) FROM messages", [], |r| r.get::<_, i64>(0)).unwrap(), 0);

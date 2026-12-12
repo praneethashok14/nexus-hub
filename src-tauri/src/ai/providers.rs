@@ -41,10 +41,67 @@ pub struct ProviderInfo {
     pub key_url: &'static str,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct ChatMessage {
-    pub role: String, // "user" | "assistant"
+    /// "user" | "assistant" | "tool"
+    pub role: String,
     pub content: String,
+    /// An assistant turn that asked for tools.
+    pub tool_calls: Vec<ToolCall>,
+    /// A "tool" turn: the answers to the calls in the assistant turn before it.
+    pub tool_results: Vec<ToolResult>,
+}
+
+impl ChatMessage {
+    pub fn text(role: &str, content: &str) -> Self {
+        Self { role: role.into(), content: content.into(), ..Default::default() }
+    }
+}
+
+/// A function call the model asked for.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ToolCall {
+    pub id: String,
+    pub name: String,
+    pub args: Value,
+    /// Provider-specific original (Gemini's part carries a thoughtSignature that must go back unchanged).
+    pub raw: Option<Value>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ToolResult {
+    pub call_id: String,
+    pub name: String,
+    pub content: String,
+}
+
+/// A tool the model may call (JSON Schema parameters).
+#[derive(Clone, Debug)]
+pub struct ToolDef {
+    pub name: &'static str,
+    pub description: &'static str,
+    pub parameters: Value,
+}
+
+/// A piece of a tool call from one stream event. `index` ties fragments together
+/// (OpenAI, Anthropic); None means a complete call (Ollama, Gemini).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CallPart {
+    pub index: Option<u64>,
+    pub id: Option<String>,
+    pub name: Option<String>,
+    pub args_fragment: Option<String>,
+    pub args: Option<Value>,
+    pub raw: Option<Value>,
+}
+
+/// Everything one stream event can carry.
+#[derive(Clone, Debug, Default)]
+pub struct Parsed {
+    pub text: String,
+    pub done: bool,
+    pub error: Option<String>,
+    pub calls: Vec<CallPart>,
 }
 
 /// A ready-to-send HTTP request, independent of the HTTP library.
@@ -228,6 +285,7 @@ impl Provider {
         system: &str,
         messages: &[ChatMessage],
         max_tokens: u32,
+        tools: &[ToolDef],
     ) -> Result<HttpRequest, String> {
         if model.trim().is_empty() {
             return Err(format!("Pick a model for {} first.", self.name()));
@@ -235,24 +293,70 @@ impl Provider {
         let base = self.base(cfg)?;
         let headers = self.auth_headers(key)?;
         let system = system.trim();
+        let fn_tools: Vec<Value> = tools
+            .iter()
+            .map(|t| json!({"type": "function", "function": {"name": t.name, "description": t.description, "parameters": t.parameters}}))
+            .collect();
         let (url, body) = match self {
             Provider::OllamaLocal | Provider::OllamaExternal => {
                 let mut msgs = vec![];
                 if !system.is_empty() {
                     msgs.push(json!({"role": "system", "content": system}));
                 }
-                msgs.extend(messages.iter().map(|m| json!({"role": m.role, "content": m.content})));
+                for m in messages {
+                    if m.role == "tool" {
+                        for r in &m.tool_results {
+                            msgs.push(json!({"role": "tool", "content": r.content, "tool_name": r.name}));
+                        }
+                    } else if !m.tool_calls.is_empty() {
+                        let calls: Vec<Value> = m.tool_calls.iter().map(|c| json!({"function": {"name": c.name, "arguments": c.args}})).collect();
+                        msgs.push(json!({"role": "assistant", "content": m.content, "tool_calls": calls}));
+                    } else {
+                        msgs.push(json!({"role": m.role, "content": m.content}));
+                    }
+                }
                 let mut body = json!({"model": model, "messages": msgs, "stream": true});
+                if !fn_tools.is_empty() {
+                    body["tools"] = json!(fn_tools);
+                }
                 if let Some(t) = cfg.temperature {
                     body["options"] = json!({"temperature": t});
                 }
                 (format!("{base}/api/chat"), body)
             }
             Provider::Anthropic => {
-                let msgs: Vec<Value> = messages.iter().map(|m| json!({"role": m.role, "content": m.content})).collect();
+                let mut msgs: Vec<Value> = vec![];
+                for m in messages {
+                    if m.role == "tool" {
+                        let blocks: Vec<Value> = m
+                            .tool_results
+                            .iter()
+                            .map(|r| json!({"type": "tool_result", "tool_use_id": r.call_id, "content": r.content}))
+                            .collect();
+                        msgs.push(json!({"role": "user", "content": blocks}));
+                    } else if !m.tool_calls.is_empty() {
+                        let mut blocks = vec![];
+                        if !m.content.trim().is_empty() {
+                            blocks.push(json!({"type": "text", "text": m.content}));
+                        }
+                        for c in &m.tool_calls {
+                            let input = if c.args.is_object() { c.args.clone() } else { json!({}) };
+                            blocks.push(json!({"type": "tool_use", "id": c.id, "name": c.name, "input": input}));
+                        }
+                        msgs.push(json!({"role": "assistant", "content": blocks}));
+                    } else {
+                        msgs.push(json!({"role": m.role, "content": m.content}));
+                    }
+                }
                 let mut body = json!({"model": model, "max_tokens": max_tokens, "messages": msgs, "stream": true});
                 if !system.is_empty() {
                     body["system"] = json!(system);
+                }
+                if !tools.is_empty() {
+                    body["tools"] = json!(tools
+                        .iter()
+                        .map(|t| json!({"name": t.name, "description": t.description, "input_schema": t.parameters}))
+                        .collect::<Vec<_>>());
                 }
                 if let Some(t) = cfg.temperature {
                     body["temperature"] = json!(t);
@@ -264,24 +368,65 @@ impl Provider {
                 if !system.is_empty() {
                     msgs.push(json!({"role": "system", "content": system}));
                 }
-                msgs.extend(messages.iter().map(|m| json!({"role": m.role, "content": m.content})));
+                for m in messages {
+                    if m.role == "tool" {
+                        for r in &m.tool_results {
+                            msgs.push(json!({"role": "tool", "tool_call_id": r.call_id, "content": r.content}));
+                        }
+                    } else if !m.tool_calls.is_empty() {
+                        let calls: Vec<Value> = m
+                            .tool_calls
+                            .iter()
+                            .map(|c| json!({"id": c.id, "type": "function", "function": {"name": c.name, "arguments": c.args.to_string()}}))
+                            .collect();
+                        let content = if m.content.is_empty() { Value::Null } else { json!(m.content) };
+                        msgs.push(json!({"role": "assistant", "content": content, "tool_calls": calls}));
+                    } else {
+                        msgs.push(json!({"role": m.role, "content": m.content}));
+                    }
+                }
                 let mut body = json!({"model": model, "messages": msgs, "stream": true});
+                if !fn_tools.is_empty() {
+                    body["tools"] = json!(fn_tools);
+                }
                 if let Some(t) = cfg.temperature {
                     body["temperature"] = json!(t);
                 }
                 (format!("{base}/chat/completions"), body)
             }
             Provider::Gemini => {
-                let contents: Vec<Value> = messages
-                    .iter()
-                    .map(|m| {
+                let mut contents: Vec<Value> = vec![];
+                for m in messages {
+                    if m.role == "tool" {
+                        let parts: Vec<Value> = m
+                            .tool_results
+                            .iter()
+                            .map(|r| json!({"functionResponse": {"name": r.name, "response": {"result": r.content}}}))
+                            .collect();
+                        contents.push(json!({"role": "user", "parts": parts}));
+                    } else if !m.tool_calls.is_empty() {
+                        let mut parts = vec![];
+                        if !m.content.trim().is_empty() {
+                            parts.push(json!({"text": m.content}));
+                        }
+                        for c in &m.tool_calls {
+                            parts.push(c.raw.clone().unwrap_or_else(|| json!({"functionCall": {"name": c.name, "args": c.args}})));
+                        }
+                        contents.push(json!({"role": "model", "parts": parts}));
+                    } else {
                         let role = if m.role == "assistant" { "model" } else { "user" };
-                        json!({"role": role, "parts": [{"text": m.content}]})
-                    })
-                    .collect();
+                        contents.push(json!({"role": role, "parts": [{"text": m.content}]}));
+                    }
+                }
                 let mut body = json!({"contents": contents});
                 if !system.is_empty() {
                     body["systemInstruction"] = json!({"parts": [{"text": system}]});
+                }
+                if !tools.is_empty() {
+                    body["tools"] = json!([{"functionDeclarations": tools
+                        .iter()
+                        .map(|t| json!({"name": t.name, "description": t.description, "parameters": t.parameters}))
+                        .collect::<Vec<_>>()}]);
                 }
                 if let Some(t) = cfg.temperature {
                     body["generationConfig"] = json!({"temperature": t});
@@ -294,33 +439,139 @@ impl Provider {
 
     /// Pull text out of one decoded stream event. Returns (text, done, error).
     pub fn parse_event(self, v: &Value) -> (String, bool, Option<String>) {
+        let p = self.parse(v);
+        (p.text, p.done, p.error)
+    }
+
+    /// Everything in one decoded stream event: text, end of stream, errors and tool calls.
+    pub fn parse(self, v: &Value) -> Parsed {
         if let Some(err) = error_message(v) {
-            return (String::new(), true, Some(err));
+            return Parsed { done: true, error: Some(err), ..Default::default() };
         }
+        let mut out = Parsed::default();
         match self {
-            Provider::OllamaLocal | Provider::OllamaExternal => (
-                v["message"]["content"].as_str().unwrap_or("").to_string(),
-                v["done"].as_bool().unwrap_or(false),
-                None,
-            ),
+            Provider::OllamaLocal | Provider::OllamaExternal => {
+                out.text = v["message"]["content"].as_str().unwrap_or("").to_string();
+                out.done = v["done"].as_bool().unwrap_or(false);
+                if let Some(calls) = v["message"]["tool_calls"].as_array() {
+                    for c in calls {
+                        let f = &c["function"];
+                        let args = match &f["arguments"] {
+                            Value::String(s) => serde_json::from_str(s).unwrap_or(json!({})),
+                            Value::Null => json!({}),
+                            other => other.clone(),
+                        };
+                        out.calls.push(CallPart { name: f["name"].as_str().map(String::from), args: Some(args), id: c["id"].as_str().map(String::from), ..Default::default() });
+                    }
+                }
+            }
             Provider::Anthropic => match v["type"].as_str().unwrap_or("") {
-                "content_block_delta" => (v["delta"]["text"].as_str().unwrap_or("").to_string(), false, None),
-                "message_stop" => (String::new(), true, None),
-                _ => (String::new(), false, None),
+                "content_block_start" if v["content_block"]["type"] == "tool_use" => {
+                    let b = &v["content_block"];
+                    out.calls.push(CallPart {
+                        index: v["index"].as_u64(),
+                        id: b["id"].as_str().map(String::from),
+                        name: b["name"].as_str().map(String::from),
+                        ..Default::default()
+                    });
+                }
+                "content_block_delta" => {
+                    let d = &v["delta"];
+                    if d["type"] == "input_json_delta" {
+                        out.calls.push(CallPart { index: v["index"].as_u64(), args_fragment: d["partial_json"].as_str().map(String::from), ..Default::default() });
+                    } else {
+                        out.text = d["text"].as_str().unwrap_or("").to_string();
+                    }
+                }
+                "message_stop" => out.done = true,
+                _ => {}
             },
             Provider::OpenAI | Provider::DeepSeek => {
                 let c = &v["choices"][0];
-                let text = c["delta"]["content"].as_str().unwrap_or("").to_string();
-                (text, false, None)
+                out.text = c["delta"]["content"].as_str().unwrap_or("").to_string();
+                if let Some(calls) = c["delta"]["tool_calls"].as_array() {
+                    for (i, tc) in calls.iter().enumerate() {
+                        out.calls.push(CallPart {
+                            index: Some(tc["index"].as_u64().unwrap_or(i as u64)),
+                            id: tc["id"].as_str().filter(|s| !s.is_empty()).map(String::from),
+                            name: tc["function"]["name"].as_str().filter(|s| !s.is_empty()).map(String::from),
+                            args_fragment: tc["function"]["arguments"].as_str().map(String::from),
+                            ..Default::default()
+                        });
+                    }
+                }
             }
             Provider::Gemini => {
-                let text = v["candidates"][0]["content"]["parts"]
-                    .as_array()
-                    .map(|p| p.iter().filter_map(|x| x["text"].as_str()).collect::<String>())
-                    .unwrap_or_default();
-                (text, false, None)
+                if let Some(parts) = v["candidates"][0]["content"]["parts"].as_array() {
+                    for p in parts {
+                        if let Some(fc) = p.get("functionCall") {
+                            out.calls.push(CallPart {
+                                id: fc["id"].as_str().map(String::from),
+                                name: fc["name"].as_str().map(String::from),
+                                args: Some(if fc["args"].is_object() { fc["args"].clone() } else { json!({}) }),
+                                raw: Some(p.clone()),
+                                ..Default::default()
+                            });
+                        } else if p["thought"] != true {
+                            out.text.push_str(p["text"].as_str().unwrap_or(""));
+                        }
+                    }
+                }
             }
         }
+        out
+    }
+}
+
+/// Tool-call pieces from a stream, assembled into whole calls.
+#[derive(Default, Debug)]
+pub struct CallAssembler {
+    calls: Vec<(Option<u64>, String, String, String, Option<Value>, Option<Value>)>,
+}
+
+impl CallAssembler {
+    pub fn add(&mut self, p: CallPart) {
+        let pos = p.index.and_then(|i| self.calls.iter().position(|c| c.0 == Some(i)));
+        let slot = match pos {
+            Some(i) => &mut self.calls[i],
+            None => {
+                self.calls.push((p.index, String::new(), String::new(), String::new(), None, None));
+                self.calls.last_mut().unwrap()
+            }
+        };
+        if let Some(id) = p.id {
+            slot.1 = id;
+        }
+        if let Some(n) = p.name {
+            slot.2 = n;
+        }
+        if let Some(f) = p.args_fragment {
+            slot.3.push_str(&f);
+        }
+        if p.args.is_some() {
+            slot.4 = p.args;
+        }
+        if p.raw.is_some() {
+            slot.5 = p.raw;
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.calls.is_empty()
+    }
+
+    pub fn finish(self) -> Vec<ToolCall> {
+        self.calls
+            .into_iter()
+            .enumerate()
+            .filter(|(_, c)| !c.2.is_empty())
+            .map(|(i, (_, id, name, frag, args, raw))| ToolCall {
+                id: if id.is_empty() { format!("call_{}_{i}", uuid::Uuid::new_v4().simple()) } else { id },
+                name,
+                args: args.unwrap_or_else(|| if frag.trim().is_empty() { json!({}) } else { serde_json::from_str(&frag).unwrap_or(json!({})) }),
+                raw,
+            })
+            .collect()
     }
 }
 
@@ -401,32 +652,32 @@ mod tests {
 
     fn msgs() -> Vec<ChatMessage> {
         vec![
-            ChatMessage { role: "user".into(), content: "hi".into() },
-            ChatMessage { role: "assistant".into(), content: "hello".into() },
-            ChatMessage { role: "user".into(), content: "how?".into() },
+            ChatMessage::text("user", "hi"),
+            ChatMessage::text("assistant", "hello"),
+            ChatMessage::text("user", "how?"),
         ]
     }
 
     #[test]
     fn needs_key_for_cloud_providers() {
         let cfg = Provider::OpenAI.default_config();
-        let err = Provider::OpenAI.chat_request(&cfg, None, "gpt-x", "", &msgs(), 100).unwrap_err();
+        let err = Provider::OpenAI.chat_request(&cfg, None, "gpt-x", "", &msgs(), 100, &[]).unwrap_err();
         assert!(err.contains("API key"));
         let cfg = Provider::OllamaLocal.default_config();
-        assert!(Provider::OllamaLocal.chat_request(&cfg, None, "llama3", "", &msgs(), 100).is_ok());
+        assert!(Provider::OllamaLocal.chat_request(&cfg, None, "llama3", "", &msgs(), 100, &[]).is_ok());
     }
 
     #[test]
     fn external_ollama_needs_endpoint() {
         let cfg = Provider::OllamaExternal.default_config();
-        let err = Provider::OllamaExternal.chat_request(&cfg, None, "m", "", &msgs(), 1).unwrap_err();
+        let err = Provider::OllamaExternal.chat_request(&cfg, None, "m", "", &msgs(), 1, &[]).unwrap_err();
         assert!(err.contains("endpoint"));
     }
 
     #[test]
     fn anthropic_request_shape() {
         let cfg = Provider::Anthropic.default_config();
-        let r = Provider::Anthropic.chat_request(&cfg, Some("k"), "claude-x", "be brief", &msgs(), 777).unwrap();
+        let r = Provider::Anthropic.chat_request(&cfg, Some("k"), "claude-x", "be brief", &msgs(), 777, &[]).unwrap();
         assert_eq!(r.url, "https://api.anthropic.com/v1/messages");
         let b = r.body.unwrap();
         assert_eq!(b["system"], "be brief");
@@ -439,7 +690,7 @@ mod tests {
     #[test]
     fn gemini_request_shape() {
         let cfg = Provider::Gemini.default_config();
-        let r = Provider::Gemini.chat_request(&cfg, Some("k"), "gemini-x", "sys", &msgs(), 1).unwrap();
+        let r = Provider::Gemini.chat_request(&cfg, Some("k"), "gemini-x", "sys", &msgs(), 1, &[]).unwrap();
         assert!(r.url.ends_with("/models/gemini-x:streamGenerateContent?alt=sse"));
         let b = r.body.unwrap();
         assert_eq!(b["contents"][1]["role"], "model");
@@ -449,7 +700,7 @@ mod tests {
     #[test]
     fn openai_system_first() {
         let cfg = Provider::DeepSeek.default_config();
-        let r = Provider::DeepSeek.chat_request(&cfg, Some("k"), "deepseek-chat", "sys", &msgs(), 1).unwrap();
+        let r = Provider::DeepSeek.chat_request(&cfg, Some("k"), "deepseek-chat", "sys", &msgs(), 1, &[]).unwrap();
         assert_eq!(r.url, "https://api.deepseek.com/chat/completions");
         let b = r.body.unwrap();
         assert_eq!(b["messages"][0]["role"], "system");

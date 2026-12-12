@@ -1,5 +1,42 @@
 # Changelog
 
+## 0.2.0 (2026-12-12)
+
+NEXUS Notch and AI tools. Both are part of NEXUS itself: same process, settings,
+database and AI backend (no new package or app).
+
+- **NEXUS Notch**: a pill-shaped floating island at the top of the screen (Wayland
+  layer-shell on Plasma, a dock window on X11). It runs whenever NEXUS runs, even with
+  the Dashboard closed.
+  - Idle: the time (follows your Plasma 12/24-hour setting) on the left, battery and
+    percent with a charging bolt on the right (hidden on desktop PCs), plus the album
+    art and a level meter while music plays.
+  - Hover or click to expand into panels: Music (MPRIS: art, seek, play/pause/skip),
+    Shelf, Notifications (KDE notifications, respects Do Not Disturb), Clipboard (NEXUS
+    history), AI (your default provider and model, with tools), System (battery, CPU,
+    memory, network) and Shortcuts. Ctrl+1…7 switch panels, Esc closes.
+  - Events (a notification, a new song) pop the Notch open for a few seconds, by priority.
+  - It never takes keyboard focus unless you click into it; only the pill itself takes
+    the mouse, the rest of the top edge stays clickable.
+  - **Shelf**: drag files (from Dolphin) or text onto the Notch to keep them; drag them out
+    to any app. Stores references only and never copies, moves or deletes your files.
+    An item is removed only after a confirmed drop (optional); cancelled drops keep it.
+    Reorder, remove one, clear all; kept across restarts; missing files are marked.
+  - Settings → NEXUS Notch: on/off, position, screen, margins, over full-screen apps,
+    hover or click, panels, animations and speed, theme, size, translucency, clock
+    format, seconds/date, battery, notification time, Shelf options. The tray menu has
+    Show/Hide NEXUS Notch.
+- **AI tools** (like the Ollama app or Alpaca): the AI can search the web (DuckDuckGo
+  without an account, your SearXNG, or Ollama web search), read web pages, check the date
+  and time, your system, what's playing (and skip/pause), and, if you turn them on, find
+  files, read clipboard history and run commands (each command asks you first).
+  - Choose default tools in Settings → AI providers → Tools, and per chat with the
+    wrench button. Every tool call is shown in the reply. Works with Ollama, OpenAI,
+    DeepSeek, Claude and Gemini models that support tool calling; models without tool
+    support just answer without them.
+  - "Read web pages" refuses addresses on your computer or local network unless you allow it.
+- Closing the Dashboard keeps NEXUS running while the Notch is on.
+
 ## 0.1.1 (2026-12-11)
 
 - New `nexus --ask "question"`: opens a new AI Chat in the Dashboard and sends the

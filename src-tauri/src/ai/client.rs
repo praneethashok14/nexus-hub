@@ -1,6 +1,6 @@
 //! Sends chat requests and streams replies back to the UI.
 
-use super::providers::{ChatMessage, Decoded, HttpRequest, Provider, StreamDecoder};
+use super::providers::{CallAssembler, ChatMessage, Decoded, HttpRequest, Provider, StreamDecoder, ToolCall, ToolDef};
 use crate::settings::ProviderConfig;
 use futures_util::StreamExt;
 use serde::Serialize;
@@ -14,6 +14,13 @@ pub enum ChatEvent {
     Delta { text: String },
     Done { message_id: i64, stopped: bool },
     Error { message: String, message_id: i64 },
+    /// The model called a tool (shown inline while it runs).
+    ToolStart { id: String, name: String, label: String, args: serde_json::Value },
+    ToolEnd { id: String, ok: bool, summary: String },
+    /// A tool needs your OK first (Run command). Answer with `chat_tool_confirm`.
+    ToolConfirm { id: String, title: String, detail: String },
+    /// Something worth a small note in the chat (e.g. the model can't use tools).
+    Notice { text: String },
 }
 
 fn client(timeout: u64) -> Result<reqwest::Client, String> {
@@ -82,7 +89,8 @@ pub enum StreamEnd {
     Stopped,
 }
 
-/// Streams a reply. `on_text` gets each piece; returns how it ended or an error.
+/// Streams a reply. `on_text` gets each piece; returns how it ended (and any tool
+/// calls the model made) or an error.
 #[allow(clippy::too_many_arguments)]
 pub async fn stream_chat(
     p: Provider,
@@ -92,25 +100,27 @@ pub async fn stream_chat(
     system: &str,
     messages: &[ChatMessage],
     max_tokens: u32,
+    tools: &[ToolDef],
     mut stop: watch::Receiver<bool>,
     mut on_text: impl FnMut(&str),
-) -> Result<StreamEnd, String> {
+) -> Result<(StreamEnd, Vec<ToolCall>), String> {
     let c = client(cfg.timeout_secs)?;
-    let req = p.chat_request(cfg, key.as_deref(), model, system, messages, max_tokens)?;
+    let req = p.chat_request(cfg, key.as_deref(), model, system, messages, max_tokens, tools)?;
     let send = build(&c, req).send();
     let resp = tokio::select! {
         r = send => r.map_err(|e| friendly(e, p))?,
-        _ = stop.changed() => return Ok(StreamEnd::Stopped),
+        _ = stop.changed() => return Ok((StreamEnd::Stopped, vec![])),
     };
     if !resp.status().is_success() {
         return Err(http_error(resp, p).await);
     }
     let mut decoder = StreamDecoder::new(p.stream_kind());
     let mut body = resp.bytes_stream();
+    let mut calls = CallAssembler::default();
     loop {
         let chunk = tokio::select! {
             c = body.next() => c,
-            _ = stop.changed() => return Ok(StreamEnd::Stopped),
+            _ = stop.changed() => return Ok((StreamEnd::Stopped, vec![])),
         };
         let (events, ended) = match chunk {
             Some(Ok(bytes)) => (decoder.feed(&bytes), false),
@@ -119,23 +129,26 @@ pub async fn stream_chat(
         };
         for ev in events {
             match ev {
-                Decoded::Done => return Ok(StreamEnd::Finished),
+                Decoded::Done => return Ok((StreamEnd::Finished, calls.finish())),
                 Decoded::Json(v) => {
-                    let (text, done, err) = p.parse_event(&v);
-                    if let Some(e) = err {
+                    let parsed = p.parse(&v);
+                    if let Some(e) = parsed.error {
                         return Err(e);
                     }
-                    if !text.is_empty() {
-                        on_text(&text);
+                    if !parsed.text.is_empty() {
+                        on_text(&parsed.text);
                     }
-                    if done {
-                        return Ok(StreamEnd::Finished);
+                    for c in parsed.calls {
+                        calls.add(c);
+                    }
+                    if parsed.done {
+                        return Ok((StreamEnd::Finished, calls.finish()));
                     }
                 }
             }
         }
         if ended {
-            return Ok(StreamEnd::Finished);
+            return Ok((StreamEnd::Finished, calls.finish()));
         }
     }
 }
@@ -170,9 +183,68 @@ mod tests {
         cfg.endpoint = endpoint;
         let (_tx, rx) = watch::channel(false);
         let mut out = String::new();
-        let msgs = [ChatMessage { role: "user".into(), content: "hi".into() }];
-        stream_chat(p, &cfg, Some("k".into()), "m", "", &msgs, 100, rx, |t| out.push_str(t)).await?;
+        let msgs = [ChatMessage::text("user", "hi")];
+        stream_chat(p, &cfg, Some("k".into()), "m", "", &msgs, 100, &[], rx, |t| out.push_str(t)).await?;
         Ok(out)
+    }
+
+    async fn run_tools(p: Provider, endpoint: String) -> Vec<ToolCall> {
+        let mut cfg = p.default_config();
+        cfg.endpoint = endpoint;
+        let (_tx, rx) = watch::channel(false);
+        let msgs = [ChatMessage::text("user", "weather?")];
+        let tools = crate::ai::tools::defs(&["web_search".to_string()]);
+        stream_chat(p, &cfg, Some("k".into()), "m", "", &msgs, 100, &tools, rx, |_| {}).await.unwrap().1
+    }
+
+    #[tokio::test]
+    async fn tool_calls_openai_fragments() {
+        let body = concat!(
+            "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"web_search\",\"arguments\":\"\"}}]}}]}\n\n",
+            "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"{\\\"query\\\": \\\"Gh\"}}]}}]}\n\n",
+            "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"ent\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\n",
+            "data: [DONE]\n\n"
+        );
+        let url = serve("200 OK", "text/event-stream", body.into()).await;
+        let calls = run_tools(Provider::OpenAI, url).await;
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].id, "call_1");
+        assert_eq!(calls[0].name, "web_search");
+        assert_eq!(calls[0].args["query"], "Ghent");
+    }
+
+    #[tokio::test]
+    async fn tool_calls_anthropic_blocks() {
+        let body = concat!(
+            "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n",
+            "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Let me check.\"}}\n\n",
+            "data: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"toolu_1\",\"name\":\"web_search\",\"input\":{}}}\n\n",
+            "data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"query\\\":\"}}\n\n",
+            "data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\" \\\"Ghent\\\"}\"}}\n\n",
+            "data: {\"type\":\"message_stop\"}\n\n"
+        );
+        let url = serve("200 OK", "text/event-stream", body.into()).await;
+        let calls = run_tools(Provider::Anthropic, url).await;
+        assert_eq!(calls.len(), 1);
+        assert_eq!((calls[0].id.as_str(), calls[0].name.as_str()), ("toolu_1", "web_search"));
+        assert_eq!(calls[0].args["query"], "Ghent");
+    }
+
+    #[tokio::test]
+    async fn tool_calls_ollama_and_gemini() {
+        let body = "{\"message\":{\"role\":\"assistant\",\"content\":\"\",\"tool_calls\":[{\"function\":{\"name\":\"web_search\",\"arguments\":{\"query\":\"Ghent\"}}}]},\"done\":false}\n{\"message\":{\"content\":\"\"},\"done\":true}\n";
+        let url = serve("200 OK", "application/x-ndjson", body.into()).await;
+        let calls = run_tools(Provider::OllamaLocal, url).await;
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].args["query"], "Ghent");
+        assert!(!calls[0].id.is_empty());
+
+        let body = "data: {\"candidates\":[{\"content\":{\"parts\":[{\"functionCall\":{\"name\":\"web_search\",\"args\":{\"query\":\"Ghent\"}},\"thoughtSignature\":\"abc\"}]}}]}\n\n";
+        let url = serve("200 OK", "text/event-stream", body.into()).await;
+        let calls = run_tools(Provider::Gemini, url).await;
+        assert_eq!(calls[0].name, "web_search");
+        // The original part (with its thought signature) goes back to Gemini unchanged.
+        assert_eq!(calls[0].raw.as_ref().unwrap()["thoughtSignature"], "abc");
     }
 
     #[tokio::test]

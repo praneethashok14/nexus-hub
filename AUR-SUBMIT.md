@@ -82,3 +82,28 @@ git push
 2. Commit, push, then `git tag -a vX.Y.Z -m "..." && git push origin vX.Y.Z`.
 3. In `aur/PKGBUILD` set `pkgver=X.Y.Z`, `pkgrel=1`, run `makepkg --printsrcinfo > .SRCINFO`.
 4. Copy both into `aur-repo`, commit, push.
+
+## Releasing 0.2.0 (NEXUS Notch + AI tools)
+
+Everything is already bumped (package.json, Cargo.toml, Cargo.lock, tauri.conf.json,
+CHANGELOG, aur/PKGBUILD, aur/.SRCINFO). From the `nexus-hub-git` folder:
+
+```bash
+git add -A
+git commit -m "NEXUS 0.2.0: NEXUS Notch with Shelf, AI tools"
+git push origin main
+git tag -a v0.2.0 -m "NEXUS 0.2.0"
+git push origin v0.2.0          # don't forget: the AUR builds from this tag
+```
+
+Then in your AUR clone (`aur_create/nexus-hub`):
+
+```bash
+cp ../../nexus-hub-git/aur/PKGBUILD ../../nexus-hub-git/aur/.SRCINFO .
+git add PKGBUILD .SRCINFO
+git commit -m "Update to 0.2.0"
+git push
+```
+
+New runtime dependency: `gtk-layer-shell` (puts the Notch on top of the screen on
+Wayland; it's in `extra`).

@@ -1,7 +1,7 @@
 # NEXUS
 
 A productivity hub for KDE Plasma on Arch and CachyOS: Nexus Search (Meta+Space),
-AI chat with six providers, a command palette, a system monitor, quick actions, clipboard history, automation
+the NEXUS Notch (a floating island at the top of the screen), AI chat with six providers and tools, a command palette, a system monitor, quick actions, clipboard history, automation
 rules and extensions, in one plain, native-feeling window.
 
 Rust backend (Tauri 2), HTML frontend (Svelte + TypeScript), SQLite storage,
@@ -63,6 +63,20 @@ The package registers Meta+Space through Plasma's global shortcuts. If it doesn'
 (another app may own it), set it in System Settings → Keyboard → Shortcuts → NEXUS →
 "Nexus Search", or add a command shortcut for `nexus --search`.
 
+**NEXUS Notch:** a pill at the top of the screen with the time and battery. Hover it to
+open Music, Shelf, Notifications, Clipboard, AI, System and Shortcuts; notifications and
+new songs pop it open briefly. Drag files or text onto it to keep them on the Shelf, and
+drag them out into any app (the Shelf only keeps references; your files are never
+moved or deleted). Ctrl+1…7 switch panels while it's open, Esc closes it. Change
+everything in Settings → NEXUS Notch, or hide it from the tray menu. On Plasma Wayland it
+uses the layer-shell protocol (package `gtk-layer-shell`).
+
+**AI tools:** the AI can search the web, read pages, check the time, your system and
+music, and (if you allow) find files, read clipboard history and run commands, which
+always ask first. Pick defaults in Settings → AI providers → Tools and per chat with the
+wrench button; each call shows up in the reply. Your model needs tool support
+(e.g. `llama3.1`, `qwen3`, `mistral`, GPT, Claude, Gemini).
+
 **Plasma widgets:** install `nexus-widgets` for desktop and panel widgets
 (Nexus Search, Ask AI, System Monitor, Clipboard). They hand everything to NEXUS; Ask AI
 uses `nexus --ask "question"`, which opens a new AI Chat and sends the question.
@@ -88,7 +102,8 @@ command's output. See the two bundled ones in [`extensions/`](extensions) and th
 
 Everything is in `~/.local/share/nexus/nexus.db`. Settings → Data can export it to JSON
 or delete chats and clipboard history. NEXUS sends nothing anywhere except your chat
-messages to the AI provider you picked.
+messages to the AI provider you picked, and, when the AI uses a web tool, the search
+or page request it makes. Shelf items are kept in the `shelf` table.
 
 ## Development
 

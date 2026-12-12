@@ -11,22 +11,98 @@ export interface Settings {
   density: "comfortable" | "compact";
   sidebar: { collapsed: boolean; items: SidebarItem[] };
   home: { widgets: Widget[]; shortcuts: Shortcut[] };
-  ai: { default_provider: string; providers: Record<string, ProviderConfig>; max_tokens: number };
+  ai: { default_provider: string; providers: Record<string, ProviderConfig>; max_tokens: number; tools: AiTools };
   clipboard: { enabled: boolean; max_items: number; poll_ms: number; ignore_secrets: boolean };
   startup: { autostart: boolean; start_hidden: boolean; close_to_tray: boolean };
   search: { engine: string; custom_url: string; files: boolean; settings_pages: boolean };
+  notch: NotchSettings;
   disabled_extensions: string[];
 }
+export type NotchFeature = "media" | "notifications" | "clipboard" | "ai" | "system" | "shortcuts" | "shelf";
+export interface NotchSettings {
+  enabled: boolean;
+  position: "center" | "left" | "right";
+  monitor: string;
+  margin_top: number;
+  respect_panels: boolean;
+  over_fullscreen: boolean;
+  expand_on: "hover" | "click";
+  collapse_delay_secs: number;
+  features: Record<NotchFeature, boolean>;
+  animations: "smooth" | "reduced" | "off";
+  animation_speed: number;
+  theme: "nexus" | "light" | "dark";
+  size: "compact" | "regular" | "large";
+  translucency: number;
+  accent_glow: boolean;
+  clock_format: "system" | "12h" | "24h";
+  show_seconds: boolean;
+  show_date: boolean;
+  show_battery: boolean;
+  show_battery_percent: boolean;
+  notification_secs: number;
+  critical_only_when_dnd: boolean;
+  media_events: boolean;
+  shelf: { expand_on_drag: boolean; remove_after_drop: boolean; show_count: boolean; max_items: number };
+}
+export interface Power { percent: number; charging: boolean; plugged: boolean; full: boolean; minutes_left: number | null }
+export interface NotchStatus {
+  power: Power | null;
+  clock: { locale: string; force_24h: boolean | null };
+  shelf_count: number;
+  window: { mode: string; wayland: boolean; layer_shell: boolean };
+}
+export interface NetStatus { connected: boolean; kind: string; iface: string; name: string }
+export interface MediaState {
+  player: string; identity: string; desktop_entry: string; status: "Playing" | "Paused" | "Stopped" | string;
+  title: string; artist: string; album: string; art_url: string; length_us: number; position_us: number; rate: number;
+  can_next: boolean; can_prev: boolean; can_pause: boolean; can_play: boolean; can_seek: boolean;
+}
+export interface NotificationItem { id: number; app_name: string; summary: string; body: string; icon: string | null; desktop_entry: string; urgency: number; at: number }
+export interface ShelfItem {
+  id: string; kind: "file" | "text"; path: string; uri: string; text: string; name: string; mime: string;
+  size: number; is_dir: boolean; missing: boolean; added_at: number;
+}
+export interface Rect { x: number; y: number; w: number; h: number }
 export interface SystemTheme { dark: boolean | null; accent: string | null; font: string | null; reduce_motion: boolean }
 export interface AppInfo { version: string; data_dir: string; extensions_dir: string; wallet: { Ok?: null; Err?: string }; session: string }
 export interface ProviderInfo { id: string; name: string; needs_key: boolean; key_optional: boolean; default_endpoint: string; key_url: string }
-export interface Conversation { id: string; title: string; provider: string; model: string; system_prompt: string; created_at: number; updated_at: number }
-export interface Message { id: number; role: "user" | "assistant"; content: string; provider: string; model: string; error: boolean; created_at: number }
+export interface Conversation { id: string; title: string; provider: string; model: string; system_prompt: string; created_at: number; updated_at: number; tools: string[] | null }
+/** `tools`: JSON list of ToolActivity for a reply that used tools, else "". */
+export interface Message { id: number; role: "user" | "assistant"; content: string; provider: string; model: string; error: boolean; created_at: number; tools: string }
+export interface ToolInfo { id: string; name: string; description: string; private: boolean; asks_first: boolean }
+/** One tool call shown in a reply. `ok` is null while it runs; `confirm` while it waits for you. */
+export interface ToolActivity { id: string; name: string; label: string; ok: boolean | null; summary: string; confirm?: { title: string; detail: string } | null }
+export interface AiTools { enabled: string[]; search_engine: "duckduckgo" | "searxng" | "ollama"; searxng_url: string; max_rounds: number; allow_local_urls: boolean }
+export function parseToolActivity(json: string): ToolActivity[] {
+  if (!json) return [];
+  try {
+    return (JSON.parse(json) as ToolActivity[]).map((a) => ({ ...a, confirm: null }));
+  } catch {
+    return [];
+  }
+}
+/** Apply a tool event to a live activity list (returns true if it was one). */
+export function applyToolEvent(list: ToolActivity[], ev: ChatEvent): boolean {
+  if (ev.type === "tool_start") list.push({ id: ev.id, name: ev.name, label: ev.label, ok: null, summary: "", confirm: null });
+  else if (ev.type === "tool_confirm") {
+    const a = list.find((x) => x.id === ev.id);
+    if (a) a.confirm = { title: ev.title, detail: ev.detail };
+  } else if (ev.type === "tool_end") {
+    const a = list.find((x) => x.id === ev.id);
+    if (a) Object.assign(a, { ok: ev.ok, summary: ev.summary, confirm: null });
+  } else return false;
+  return true;
+}
 export type ChatEvent =
   | { type: "start"; conversation_id: string }
   | { type: "delta"; text: string }
   | { type: "done"; message_id: number; stopped: boolean }
-  | { type: "error"; message: string; message_id: number };
+  | { type: "error"; message: string; message_id: number }
+  | { type: "tool_start"; id: string; name: string; label: string; args: unknown }
+  | { type: "tool_end"; id: string; ok: boolean; summary: string }
+  | { type: "tool_confirm"; id: string; title: string; detail: string }
+  | { type: "notice"; text: string };
 export interface DiskInfo { name: string; mount: string; fs: string; total: number; used: number; removable: boolean }
 export interface GpuInfo { name: string; vendor: string; busy: number | null; vram_used: number | null; vram_total: number | null; temp: number | null }
 export interface Battery { percent: number; status: string; minutes_left: number | null; power_w: number | null }
@@ -79,7 +155,7 @@ export const api = {
   startupRequest: () => invoke<[string, string] | null>("startup_request"),
   settingsGet: () => invoke<Settings>("settings_get"),
   settingsSet: (settings: Settings) => invoke<Settings>("settings_set", { settings }),
-  settingsReset: (part: "home" | "sidebar" | "appearance") => invoke<Settings>("settings_reset", { part }),
+  settingsReset: (part: "home" | "sidebar" | "appearance" | "notch") => invoke<Settings>("settings_reset", { part }),
   systemTheme: () => invoke<SystemTheme>("system_theme"),
   appInfo: () => invoke<AppInfo>("app_info"),
 
@@ -97,6 +173,9 @@ export const api = {
   chatExport: (id: string, path: string) => invoke<void>("chat_export", { id, path }),
   chatTruncate: (id: string, fromMessageId: number) => invoke<void>("chat_truncate", { id, fromMessageId }),
   chatStop: (id: string) => invoke<void>("chat_stop", { id }),
+  chatSetTools: (id: string, tools: string[] | null) => invoke<void>("chat_set_tools", { id, tools }),
+  chatToolConfirm: (id: string, allow: boolean) => invoke<boolean>("chat_tool_confirm", { id, allow }),
+  aiToolsList: () => invoke<ToolInfo[]>("ai_tools_list"),
   chatSend: (id: string, content: string, onEvent: (e: ChatEvent) => void) => {
     const channel = new Channel<ChatEvent>();
     channel.onmessage = onEvent;
@@ -157,7 +236,28 @@ export const api = {
   extWidget: (extId: string, widgetId: string) => invoke<string>("ext_widget", { extId, widgetId }),
   extOpenFolder: () => invoke<void>("ext_open_folder"),
 
-  dataClear: (what: "chats" | "clipboard" | "recent_apps") => invoke<void>("data_clear", { what }),
+  notchStatus: () => invoke<NotchStatus>("notch_status"),
+  notchNet: () => invoke<NetStatus>("notch_net"),
+  notchInputRegion: (rects: Rect[]) => invoke<void>("notch_input_region", { rects }),
+  notchKeyboard: (mode: "none" | "on_demand" | "grab") => invoke<void>("notch_keyboard", { mode }),
+  notchMonitors: () => invoke<string[]>("notch_monitors"),
+  notchOpen: (kind: string, value = "") => invoke<void>("notch_open", { kind, value }),
+  mediaState: () => invoke<MediaState | null>("media_state"),
+  mediaControl: (player: string, action: string, offsetUs?: number) => invoke<void>("media_control", { player, action, offsetUs }),
+  mediaArt: (url: string) => invoke<string>("media_art", { url }),
+  notifList: () => invoke<NotificationItem[]>("notif_list"),
+  notifDismiss: (id: number) => invoke<void>("notif_dismiss", { id }),
+  notifClear: () => invoke<void>("notif_clear"),
+  notifDnd: () => invoke<boolean>("notif_dnd"),
+  shelfList: () => invoke<ShelfItem[]>("shelf_list"),
+  shelfAddFiles: (paths: string[]) => invoke<{ added: number; duplicates: number; skipped: number; full: boolean }>("shelf_add_files", { paths }),
+  shelfAddText: (text: string) => invoke<ShelfItem | null>("shelf_add_text", { text }),
+  shelfRemove: (id: string) => invoke<boolean>("shelf_remove", { id }),
+  shelfClear: () => invoke<void>("shelf_clear"),
+  shelfReorder: (ids: string[]) => invoke<void>("shelf_reorder", { ids }),
+  shelfReveal: (path: string) => invoke<void>("shelf_reveal", { path }),
+
+  dataClear: (what: "chats" | "clipboard" | "recent_apps" | "shelf") => invoke<void>("data_clear", { what }),
   dataExport: (path: string) => invoke<void>("data_export", { path }),
 };
 
