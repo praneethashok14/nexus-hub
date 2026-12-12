@@ -102,6 +102,7 @@
     });
     return () => unsubs.forEach((u) => u.then((f) => f()));
   });
+  import logoMark from "./assets/nexus-64.png";
 </script>
 
 <svelte:window onkeydown={onKey} />
@@ -110,7 +111,7 @@
   <div class="shell" class:collapsed>
     <nav class="sidebar" aria-label="Sections">
       <div class="brand">
-        {#if !collapsed}<span class="logo">NEXUS</span>{/if}
+        {#if !collapsed}<img class="logo-mark" src={logoMark} alt="" width="26" height="26" /><span class="logo">NEXUS</span>{/if}
         <button class="ghost icon" title={collapsed ? "Expand sidebar (Ctrl+B)" : "Collapse sidebar (Ctrl+B)"} onclick={toggleSidebar}>
           <Icon name={collapsed ? "PanelLeftOpen" : "PanelLeftClose"} />
         </button>
@@ -162,7 +163,8 @@
   }
   .brand { display: flex; align-items: center; justify-content: space-between; padding: 4px 2px 10px 8px; min-height: 44px; }
   .collapsed .brand { padding-left: 2px; justify-content: center; }
-  .logo { font-weight: 700; letter-spacing: 0.12em; color: var(--accent); }
+  .logo-mark { flex-shrink: 0; border-radius: 6px; }
+  .logo { flex: 1; margin-left: 8px; font-weight: 700; letter-spacing: 0.12em; color: var(--accent); }
   .nav { justify-content: flex-start; width: 100%; gap: 10px; padding: 0 10px; height: calc(var(--row) + 2px); }
   .collapsed .nav { justify-content: center; padding: 0; }
   .nav.current { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); font-weight: 600; }

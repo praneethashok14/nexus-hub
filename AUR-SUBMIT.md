@@ -125,3 +125,17 @@ git add PKGBUILD .SRCINFO && git commit -m "Update to 1.0.0" && git push
 ```
 
 Release nexus-widgets 1.1.0 after this, since it needs nexus-hub 1.0.0.
+
+## Releasing 1.0.1 (new logo)
+
+```bash
+cd ~/Documents/"pranee kutti"/nexus-hub-git
+git add -A
+git commit -m "NEXUS 1.0.1: liquid glass logo"
+git push origin main
+git tag -a v1.0.1 -m "NEXUS 1.0.1"
+git push origin v1.0.1
+cd ../aur_create/nexus-hub
+cp ../../nexus-hub-git/aur/PKGBUILD ../../nexus-hub-git/aur/.SRCINFO .
+git add PKGBUILD .SRCINFO && git commit -m "Update to 1.0.1" && git push
+```

@@ -1,3 +1,5 @@
+<p align="center"><img src="data/icons/nexus-128.png" width="128" height="128" alt="NEXUS logo"></p>
+
 # NEXUS
 
 A productivity hub for KDE Plasma on Arch and CachyOS: Nexus Search (Meta+Space),

@@ -1,16 +1,71 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+<svg width="512" height="512" viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg">
+  <!-- NEXUS logo, liquid glass version. Render to PNG with rsvg-convert (uses SVG filters,
+       which Qt's SVG renderer ignores, so the package installs the PNG sizes). -->
   <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#3b8ee8"/>
-      <stop offset="1" stop-color="#2a6fc4"/>
+    <linearGradient id="bg" x1="512" y1="256" x2="162" y2="541" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#00C0E8"/><stop offset="0.5" stop-color="#0088FF"/><stop offset="1" stop-color="#6155F5"/>
     </linearGradient>
+    <!-- what you'd see through the glass: the same colours, lighter and bent the other way -->
+    <linearGradient id="refract" x1="150" y1="120" x2="380" y2="400" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#B8F1FF"/><stop offset="0.55" stop-color="#8CC6FF"/><stop offset="1" stop-color="#B3AAFF"/>
+    </linearGradient>
+    <linearGradient id="rimGlyph" x1="140" y1="120" x2="380" y2="400" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#fff" stop-opacity="1"/><stop offset="0.45" stop-color="#fff" stop-opacity="0.25"/><stop offset="0.75" stop-color="#fff" stop-opacity="0.1"/><stop offset="1" stop-color="#fff" stop-opacity="0.85"/>
+    </linearGradient>
+    <linearGradient id="rimTile" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#fff" stop-opacity="0.75"/><stop offset="0.35" stop-color="#fff" stop-opacity="0.08"/><stop offset="0.7" stop-color="#fff" stop-opacity="0.04"/><stop offset="1" stop-color="#fff" stop-opacity="0.45"/>
+    </linearGradient>
+    <radialGradient id="sheen" cx="120" cy="70" r="380" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#fff" stop-opacity="0.22"/><stop offset="1" stop-color="#fff" stop-opacity="0"/>
+    </radialGradient>
+    <path id="N" d="M366.247 128.182V390H318.435L204.528 225.213H202.611V390H147.256V128.182H195.835L308.847 292.841H311.148V128.182H366.247Z"/>
+    <path id="spark" d="M399 66 C401.5 92 410 101.5 436 104 C410 106.5 401.5 116 399 142 C396.5 116 388 106.5 362 104 C388 101.5 396.5 92 399 66 Z"/>
+    <clipPath id="clipN"><use href="#N"/><use href="#spark"/></clipPath>
+    <clipPath id="tile"><rect width="512" height="512" rx="100"/></clipPath>
+    <radialGradient id="glare" cx="170" cy="140" r="260" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#fff" stop-opacity="0.55"/><stop offset="0.6" stop-color="#fff" stop-opacity="0.08"/><stop offset="1" stop-color="#fff" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="12"/>
+    </filter>
+    <filter id="soft" x="-10%" y="-10%" width="120%" height="120%">
+      <feGaussianBlur stdDeviation="5"/>
+    </filter>
   </defs>
-  <rect x="8" y="8" width="112" height="112" rx="26" fill="url(#bg)"/>
-  <g fill="none" stroke="#ffffff" stroke-width="9" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M40 88 V40 L88 88 V40"/>
+  <g transform="translate(16 16) scale(0.9375)">
+
+  <!-- tile -->
+  <rect width="512" height="512" rx="100" fill="url(#bg)"/>
+  <rect width="512" height="512" rx="100" fill="url(#sheen)"/>
+
+  <!-- the glass glyphs cast a soft, coloured shadow -->
+  <g clip-path="url(#tile)" opacity="0.45" filter="url(#shadow)" transform="translate(6 16)">
+    <use href="#N" fill="#1B1F8A"/><use href="#spark" fill="#1B1F8A"/>
   </g>
-  <g fill="#ffffff">
-    <circle cx="40" cy="40" r="9"/>
-    <circle cx="88" cy="88" r="9"/>
+
+  <!-- glass body: translucent, lighter "refracted" fill -->
+  <g opacity="0.6"><use href="#N" fill="url(#refract)"/><use href="#spark" fill="url(#refract)"/></g>
+  <g opacity="0.3"><use href="#N" fill="#fff"/><use href="#spark" fill="#fff"/></g>
+  <!-- light caught inside the glass, top left -->
+  <g clip-path="url(#clipN)"><rect width="512" height="512" fill="url(#glare)"/></g>
+
+  <!-- inner depth: darker towards the lower right edge, light pooling top left -->
+  <g clip-path="url(#clipN)">
+    <g filter="url(#soft)" opacity="0.5" transform="translate(-7 -9)">
+      <use href="#N" fill="none" stroke="#3A3FD0" stroke-width="10"/>
+      <use href="#spark" fill="none" stroke="#3A3FD0" stroke-width="8"/>
+    </g>
+    <g filter="url(#soft)" opacity="0.7" transform="translate(6 8)">
+      <use href="#N" fill="none" stroke="#fff" stroke-width="10"/>
+      <use href="#spark" fill="none" stroke="#fff" stroke-width="7"/>
+    </g>
+    <!-- specular rim -->
+    <use href="#N" fill="none" stroke="url(#rimGlyph)" stroke-width="6"/>
+    <use href="#spark" fill="none" stroke="#fff" stroke-opacity="0.9" stroke-width="4"/>
+  </g>
+
+  <!-- tile edge: thin specular rim, brightest top left and bottom right -->
+  <rect x="2" y="2" width="508" height="508" rx="98" fill="none" stroke="url(#rimTile)" stroke-width="3"/>
+
   </g>
 </svg>

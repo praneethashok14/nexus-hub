@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.1 (2026-12-12)
+
+- New NEXUS logo: the blue-to-violet tile with the "N" and sparkle, now in liquid glass
+  (translucent glass letters with light edges and soft depth). Used for the app icon
+  (16 to 512 px), the window and tray icon, the Dashboard sidebar and the README.
+
 ## 1.0.0 (2026-12-12)
 
 First stable release (after 0.2.0). Pick the provider and model everywhere you can Ask AI, and the Shelf drag-out fix.
