@@ -267,6 +267,7 @@
       listen<MediaState | null>("media-changed", (e) => notch.setMedia(e.payload, true)),
       listen<NotificationItem>("notification", (e) => notch.onNotification(e.payload)),
       listen("shelf-changed", () => notch.refreshShelf()),
+      listen<{ id: string; ok: boolean }>("shelf-drag-end", (e) => notch.finishDragOut(e.payload.id, e.payload.ok)),
       getCurrentWebview().onDragDropEvent((ev) => {
         const p = ev.payload;
         const dpr = window.devicePixelRatio || 1;

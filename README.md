@@ -79,7 +79,7 @@ wrench button; each call shows up in the reply. Your model needs tool support
 
 **Plasma widgets:** install `nexus-widgets` for desktop and panel widgets
 (Nexus Search, Ask AI, System Monitor, Clipboard). They hand everything to NEXUS; Ask AI
-uses `nexus --ask "question"`, which opens a new AI Chat and sends the question.
+uses `nexus --ask "question" [--provider ID] [--model NAME]`, which opens a new AI Chat and sends the question, and `nexus --models`, which prints your turned-on providers and their models as JSON.
 
 **AI providers:** Settings → AI providers. Turn one on, paste the API key (it goes straight
 into KDE Wallet, never to a file), click *Test connection*, pick a default model.

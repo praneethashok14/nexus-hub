@@ -159,6 +159,43 @@ pub async fn ai_models(st: State<'_, AppState>, provider_id: String) -> R<Vec<St
     client::list_models(p, &cfg, key).await
 }
 
+#[derive(Serialize)]
+pub struct ProviderModels {
+    id: &'static str,
+    name: &'static str,
+    /// The provider's default model from Settings.
+    model: String,
+    models: Vec<String>,
+    /// Why the list couldn't be loaded (the provider is still usable with a typed model).
+    error: String,
+}
+
+#[derive(Serialize)]
+pub struct ModelsOverview {
+    default_provider: String,
+    providers: Vec<ProviderModels>,
+}
+
+/// The turned-on providers with their models, for `nexus --models` (the Ask AI widget).
+pub async fn models_overview(db: &Db) -> ModelsOverview {
+    let s = Settings::load(db);
+    let jobs = crate::ai::providers::ALL.iter().copied().filter(|p| s.ai.providers.get(p.id()).map(|c| c.enabled).unwrap_or(false)).map(|p| {
+        let cfg = s.ai.providers.get(p.id()).cloned().unwrap_or_else(|| p.default_config());
+        async move {
+            let listed = match key_for(p).await {
+                Ok(key) => tokio::time::timeout(std::time::Duration::from_secs(15), client::list_models(p, &cfg, key)).await.unwrap_or_else(|_| Err("Timed out".into())),
+                Err(err) => Err(err),
+            };
+            let (models, error) = match listed {
+                Ok(m) => (m, String::new()),
+                Err(e) => (vec![], e),
+            };
+            ProviderModels { id: p.id(), name: p.name(), model: cfg.model.clone(), models, error }
+        }
+    });
+    ModelsOverview { default_provider: s.ai.default_provider.clone(), providers: futures_util::future::join_all(jobs).await }
+}
+
 /// One-off answer, used by automations.
 pub async fn complete_once(db: &Db, provider_id: &str, model: &str, prompt: &str) -> R<String> {
     let s = Settings::load(db);

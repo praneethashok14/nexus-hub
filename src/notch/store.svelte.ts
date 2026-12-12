@@ -45,6 +45,9 @@ class NotchStore {
   dragKind = $state<"" | "files" | "text">("");
   /** One of our Shelf items is being dragged out. */
   dragOutId = $state<string | null>(null);
+  /** The AI panel's provider and model ("" = the defaults from Settings); kept while NEXUS runs. */
+  aiProvider = $state("");
+  aiModel = $state("");
   /** The item being dragged out was dropped back onto the Notch: not a transfer. */
   selfDropped = false;
 
@@ -52,6 +55,22 @@ class NotchStore {
   private eventTimer: ReturnType<typeof setTimeout> | null = null;
   private eventSeq = 0;
   private lastArtUrl = "";
+
+  /** A drag out of the Shelf ended (from the native drag in notch.rs). */
+  async finishDragOut(id: string, ok: boolean) {
+    // A drop back onto the Notch reaches the page a moment after GTK ends the drag;
+    // keep dragOutId set until then so it's seen as our own item (reorder), not a new one.
+    await new Promise((r) => setTimeout(r, 350));
+    if (this.dragOutId !== id) return;
+    const self = this.selfDropped;
+    this.dragOutId = null;
+    this.selfDropped = false;
+    // Only this item, only once another app took it; never after a drop back on the Shelf.
+    if (ok && !self && this.n.shelf.remove_after_drop) {
+      await api.shelfRemove(id).catch(() => {});
+      await this.refreshShelf();
+    }
+  }
 
   get n() {
     return app.settings!.notch;

@@ -256,6 +256,7 @@ export const api = {
   shelfClear: () => invoke<void>("shelf_clear"),
   shelfReorder: (ids: string[]) => invoke<void>("shelf_reorder", { ids }),
   shelfReveal: (path: string) => invoke<void>("shelf_reveal", { path }),
+  shelfDrag: (id: string) => invoke<void>("shelf_drag", { id }),
 
   dataClear: (what: "chats" | "clipboard" | "recent_apps" | "shelf") => invoke<void>("data_clear", { what }),
   dataExport: (path: string) => invoke<void>("data_export", { path }),

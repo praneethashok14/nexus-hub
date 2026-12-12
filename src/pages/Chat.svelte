@@ -263,6 +263,17 @@
     const text = app.chatPrefill;
     if (text == null || !app.settings) return;
     app.chatPrefill = null;
+    const pick = app.chatModel;
+    app.chatModel = null;
+    if (pick && !current) {
+      // A provider that's unknown or turned off falls back to the default one.
+      if (pick.provider && app.settings.ai.providers[pick.provider]?.enabled) {
+        pending.provider = pick.provider;
+        pending.model = app.settings.ai.providers[pick.provider]?.model ?? "";
+        loadModels(pick.provider);
+      }
+      if (pick.model) pending.model = pick.model;
+    }
     tick().then(() => {
       if (text.endsWith("\n\n")) {
         draft = text;

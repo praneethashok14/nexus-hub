@@ -79,8 +79,10 @@ through.
   Digital Clock's `use24hFormat`, network from sysfs + NetworkManager.
 - Shelf (`shelf.rs`, table `shelf`): file references (absolute paths) and text, never
   copies. Drag in: Tauri's native file drop events and HTML5 text drops. Drag out:
-  HTML5 drag with `text/uri-list` (RFC 8089 file URIs) or `text/plain`; the item is
-  removed only when `dragend` reports a real drop (`dropEffect != "none"`).
+  a native GTK drag started by `shelf_drag` once the pointer moves 5 px on an item
+  (`text/uri-list` with RFC 8089 file URIs plus text targets); the item is removed only
+  when GTK's drag ends without `drag-failed` (event `shelf-drag-end`) and the drop
+  wasn't back onto the Shelf. WebKit's HTML5 drag wasn't reliable to other apps on Wayland.
 - Settings live in `Settings.notch`; `settings_set` re-places the window when its
   position settings change.
 

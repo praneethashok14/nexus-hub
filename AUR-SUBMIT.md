@@ -107,3 +107,21 @@ git push
 
 New runtime dependency: `gtk-layer-shell` (puts the Notch on top of the screen on
 Wayland; it's in `extra`).
+
+## Releasing 1.0.0 (model pickers, Shelf drag-out fix)
+
+Same steps as 0.2.0 with the new number:
+
+```bash
+cd ~/Documents/"pranee kutti"/nexus-hub-git
+git add -A
+git commit -m "NEXUS 1.0.0: model pickers everywhere, Shelf drag-out fix"
+git push origin main
+git tag -a v1.0.0 -m "NEXUS 1.0.0"
+git push origin v1.0.0
+cd ../aur_create/nexus-hub
+cp ../../nexus-hub-git/aur/PKGBUILD ../../nexus-hub-git/aur/.SRCINFO .
+git add PKGBUILD .SRCINFO && git commit -m "Update to 1.0.0" && git push
+```
+
+Release nexus-widgets 1.1.0 after this, since it needs nexus-hub 1.0.0.

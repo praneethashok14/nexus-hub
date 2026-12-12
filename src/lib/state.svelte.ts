@@ -25,6 +25,8 @@ class AppState {
   openChatId = $state<string | null>(null);
   /** Text to prefill in the chat box (from palette prompts). */
   chatPrefill = $state<string | null>(null);
+  /** Provider and model for the next prefilled chat (`nexus --ask … --provider … --model …`). */
+  chatModel = $state<{ provider: string; model: string } | null>(null);
   prefersDark = $state(false);
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
   private toastId = 0;
@@ -79,7 +81,7 @@ class AppState {
 
   /**
    * Open something in the main window: kind is "section", "palette", "chat" (an id
-   * or "new"), "ask" (send text to a new chat) or "prompt" (prefill a new chat).
+   * or "new"), "ask" (send text to a new chat), "ask_with" (JSON {text, provider, model}) or "prompt" (prefill a new chat).
    */
   request(kind: string, value = "") {
     if (this.remote) {
@@ -90,6 +92,18 @@ class AppState {
     else if (kind === "section" && SECTIONS.some((s) => s.id === value)) this.go(value as SectionId);
     else if (kind === "chat") {
       this.openChatId = value || "new";
+      this.go("chat");
+    } else if (kind === "ask_with") {
+      let v: { text?: string; provider?: string; model?: string } = {};
+      try {
+        v = JSON.parse(value);
+      } catch {
+        return;
+      }
+      if (!v.text?.trim()) return;
+      this.openChatId = "new";
+      this.chatModel = { provider: v.provider ?? "", model: v.model ?? "" };
+      this.chatPrefill = v.text;
       this.go("chat");
     } else if (kind === "ask" || kind === "prompt") {
       this.openChatId = "new";

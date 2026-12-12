@@ -23,7 +23,9 @@ use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, WindowEvent};
 
-/// What the command line asks for: ("palette" | "search" | "section" | "ask", value).
+/// What the command line asks for: ("palette" | "search" | "section" | "ask" | "ask_with", value).
+/// `--ask "question" [--provider ID] [--model NAME]`: with a provider or model the kind is
+/// "ask_with" and the value is JSON `{text, provider, model}`.
 fn cli_request(args: &[String]) -> Option<(String, String)> {
     let mut it = args.iter().skip(1);
     while let Some(a) = it.next() {
@@ -32,11 +34,40 @@ fn cli_request(args: &[String]) -> Option<(String, String)> {
             "--search" => return Some(("search".into(), String::new())),
             "--section" => return it.next().map(|s| ("section".into(), s.clone())),
             // Used by the Plasma widgets: a new AI Chat that sends the question right away.
-            "--ask" => return it.next().filter(|s| !s.trim().is_empty()).map(|s| ("ask".into(), s.clone())),
+            "--ask" => {
+                let text = it.next().filter(|s| !s.trim().is_empty())?.clone();
+                let (mut provider, mut model) = (String::new(), String::new());
+                while let Some(o) = it.next() {
+                    match o.as_str() {
+                        "--provider" => provider = it.next().cloned().unwrap_or_default(),
+                        "--model" => model = it.next().cloned().unwrap_or_default(),
+                        _ => {}
+                    }
+                }
+                if provider.trim().is_empty() && model.trim().is_empty() {
+                    return Some(("ask".into(), text));
+                }
+                let v = serde_json::json!({ "text": text, "provider": provider.trim(), "model": model.trim() });
+                return Some(("ask_with".into(), v.to_string()));
+            }
             _ => {}
         }
     }
     None
+}
+
+/// `nexus --models`: print the turned-on AI providers and their models as JSON, then
+/// exit without opening a window (the Ask AI widget uses it for its pickers).
+fn print_models() {
+    let db = match db::Db::open_default() {
+        Ok(db) => db,
+        Err(e) => {
+            eprintln!("Couldn't open the NEXUS database: {e}");
+            std::process::exit(1);
+        }
+    };
+    let out = tauri::async_runtime::block_on(commands::models_overview(&db));
+    println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
 }
 
 pub(crate) fn show_main(app: &AppHandle) {
@@ -98,8 +129,12 @@ pub fn run() {
     if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() && std::path::Path::new("/proc/driver/nvidia").exists() {
         std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
     }
-    let db = db::Db::open_default().expect("Couldn't open the NEXUS database");
     let args: Vec<String> = std::env::args().collect();
+    if args.iter().skip(1).any(|a| a == "--models") {
+        print_models();
+        return;
+    }
+    let db = db::Db::open_default().expect("Couldn't open the NEXUS database");
     let files = Arc::new(search::FileIndex::default());
     if settings::Settings::load(&db).search.files {
         files.refresh(true);
@@ -288,6 +323,7 @@ pub fn run() {
             notch::commands::shelf_clear,
             notch::commands::shelf_reorder,
             notch::commands::shelf_reveal,
+            notch::commands::shelf_drag,
         ])
         .run(tauri::generate_context!())
         .expect("error while running NEXUS");
@@ -306,5 +342,10 @@ mod tests {
         assert_eq!(a(&["nexus", "--ask", "--hidden"]), Some(("ask".into(), "--hidden".into())));
         assert_eq!(a(&["nexus", "--ask", "  "]), None);
         assert_eq!(a(&["nexus", "--ask"]), None);
+        let (k, v) = a(&["nexus", "--ask", "hi", "--provider", "anthropic", "--model", "claude-x"]).unwrap();
+        assert_eq!(k, "ask_with");
+        let v: serde_json::Value = serde_json::from_str(&v).unwrap();
+        assert_eq!((v["text"].as_str(), v["provider"].as_str(), v["model"].as_str()), (Some("hi"), Some("anthropic"), Some("claude-x")));
+        assert_eq!(a(&["nexus", "--ask", "hi", "--provider", ""]), Some(("ask".into(), "hi".into())));
     }
 }

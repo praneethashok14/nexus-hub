@@ -452,6 +452,91 @@ pub async fn net_status() -> NetStatus {
 
 // ---------- commands ----------
 
+// ---------- dragging a Shelf item out ----------
+
+/// Result of a drag out of the Shelf, sent to the Notch as `shelf-drag-end`.
+#[derive(Serialize, Clone, Debug)]
+pub struct DragEnd {
+    pub id: String,
+    /// The other app took it (false: cancelled, or nothing accepted the drop).
+    pub ok: bool,
+}
+
+/// Start a native GTK drag for a Shelf item, like dragging from Dolphin: files go out as
+/// text/uri-list (plus the path as text), text as the usual text targets. GTK tells us
+/// for sure whether the drop was taken (`drag-failed` is only emitted when it wasn't),
+/// which WebKit's HTML5 drag doesn't report reliably on Wayland.
+#[cfg(target_os = "linux")]
+fn begin_drag(app: &AppHandle, win: &tauri::WebviewWindow, item: crate::shelf::ShelfItem) {
+    use gtk::prelude::*;
+    use std::cell::{Cell, RefCell};
+    use std::rc::Rc;
+    use tauri::Emitter;
+
+    let Ok(gw) = win.gtk_window() else { return };
+    let widget: gtk::Widget = gw.upcast();
+    let targets = gtk::TargetList::new(&[]);
+    const URIS: u32 = 1;
+    const TEXT: u32 = 2;
+    let is_link = item.kind == "text" && item.mime == "text/x-uri";
+    if item.kind == "file" || is_link {
+        targets.add(&gtk::gdk::Atom::intern("text/uri-list"), 0, URIS);
+    }
+    targets.add_text_targets(TEXT);
+    let uri = if item.kind == "file" { item.uri.clone() } else { item.text.trim().to_string() };
+    let text = if item.kind == "file" { item.path.clone() } else { item.text.clone() };
+
+    let failed = Rc::new(Cell::new(false));
+    let handlers: Rc<RefCell<Vec<gtk::glib::SignalHandlerId>>> = Rc::new(RefCell::new(vec![]));
+    let h1 = widget.connect_drag_data_get(move |_, _, sel, info, _| {
+        if info == URIS {
+            sel.set_uris(&[uri.as_str()]);
+        } else {
+            sel.set_text(&text);
+        }
+    });
+    let f = failed.clone();
+    let h2 = widget.connect_drag_failed(move |_, _, _| {
+        f.set(true);
+        gtk::glib::Propagation::Proceed
+    });
+    let (app2, id, hs) = (app.clone(), item.id.clone(), handlers.clone());
+    let h3 = widget.connect_drag_end(move |w, _| {
+        let _ = app2.emit_to(LABEL, "shelf-drag-end", DragEnd { id: id.clone(), ok: !failed.get() });
+        // One drag, one set of handlers.
+        let w = w.clone();
+        let hs = hs.clone();
+        gtk::glib::idle_add_local_once(move || {
+            for h in hs.borrow_mut().drain(..) {
+                w.disconnect(h);
+            }
+        });
+    });
+    handlers.borrow_mut().extend([h1, h2, h3]);
+
+    match widget.drag_begin_with_coordinates(&targets, gtk::gdk::DragAction::COPY, 1, None, -1, -1) {
+        Some(ctx) => {
+            let icon = if item.kind == "file" {
+                if item.is_dir { "folder".to_string() } else { gtk::gio::content_type_get_generic_icon_name(&item.mime).map(|s| s.to_string()).unwrap_or_else(|| "text-x-generic".into()) }
+            } else if is_link {
+                "text-html".into()
+            } else {
+                "text-x-generic".into()
+            };
+            ctx.drag_set_icon_name(&icon, 0, 0);
+        }
+        None => {
+            for h in handlers.borrow_mut().drain(..) {
+                widget.disconnect(h);
+            }
+            let _ = app.emit_to(LABEL, "shelf-drag-end", DragEnd { id: item.id, ok: false });
+        }
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn begin_drag(_app: &AppHandle, _win: &tauri::WebviewWindow, _item: crate::shelf::ShelfItem) {}
+
 pub mod commands {
     use super::*;
     use crate::commands::AppState;
@@ -626,6 +711,19 @@ pub mod commands {
         shelf::reorder(&st.db, &ids).map_err(|e| e.to_string())?;
         changed(&app);
         Ok(())
+    }
+
+    /// Drag a Shelf item out with the system's drag and drop (the pointer is held down
+    /// on the item). The Notch hears back through `shelf-drag-end`.
+    #[tauri::command]
+    pub fn shelf_drag(app: AppHandle, st: State<AppState>, id: String) -> R<()> {
+        let item = shelf::list(&st.db).map_err(|e| e.to_string())?.into_iter().find(|i| i.id == id).ok_or("That item isn't on the Shelf any more.")?;
+        if item.missing {
+            return Err("The file isn't there any more.".into());
+        }
+        let win = app.get_webview_window(LABEL).ok_or("The Notch isn't open.")?;
+        let (app2, w) = (app.clone(), win.clone());
+        win.run_on_main_thread(move || begin_drag(&app2, &w, item)).map_err(|e| e.to_string())
     }
 
     #[tauri::command]

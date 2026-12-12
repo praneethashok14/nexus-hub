@@ -11,6 +11,17 @@
   let log = $state<LogEntry[]>([]);
   let actions = $state<Action[]>([]);
   let providers = $state<ProviderInfo[]>([]);
+  let aiModels = $state<Record<string, string[]>>({});
+  const modelsFor = (pid: string) => aiModels[pid || app.settings?.ai.default_provider || ""] ?? [];
+  // Load the model list for the provider of the Ask AI action being edited.
+  $effect(() => {
+    const a = editing?.action;
+    if (a?.type !== "ai_prompt") return;
+    const id = a.provider || app.settings?.ai.default_provider || "";
+    if (!id || aiModels[id]) return;
+    aiModels[id] = [];
+    api.aiModels(id).then((m) => (aiModels[id] = m)).catch(() => {});
+  });
   let editing = $state<Rule | null>(null);
 
   const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -158,7 +169,10 @@
                   {#each providers.filter((p) => app.settings?.ai.providers[p.id]?.enabled) as p}<option value={p.id}>{p.name}</option>{/each}
                 </select>
               </label>
-              <label class="field"><span>Model (empty = provider's default)</span><input type="text" bind:value={a.model} /></label>
+              <label class="field"><span>Model (empty = provider's default)</span>
+                <input type="text" list="automation-models" bind:value={a.model} placeholder={app.settings?.ai.providers[a.provider || app.settings?.ai.default_provider]?.model ?? ""} />
+                <datalist id="automation-models">{#each modelsFor(a.provider) as m}<option value={m}></option>{/each}</datalist>
+              </label>
               <label class="field"><span>Prompt</span><textarea rows="3" bind:value={a.prompt} placeholder="Give me one tip for learning Rust today."></textarea></label>
             {/if}
           </div>

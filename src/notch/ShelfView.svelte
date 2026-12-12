@@ -16,38 +16,31 @@
   let { dur }: { dur: number } = $props();
 
   let confirmClear = $state(false);
-  let selfDrop = false;
   let overId = $state<string | null>(null);
   let flash = $state("");
 
-  function onDragStart(e: DragEvent, it: ShelfItem) {
-    if (!e.dataTransfer || it.missing) {
-      e.preventDefault();
-      return;
-    }
-    selfDrop = false;
-    notch.dragOutId = it.id;
-    const dt = e.dataTransfer;
-    dt.effectAllowed = "copy";
-    if (it.kind === "file") {
-      dt.setData("text/uri-list", it.uri + "\r\n");
-    } else {
-      dt.setData("text/plain", it.text);
-      if (it.mime === "text/x-uri") dt.setData("text/uri-list", it.text.trim() + "\r\n");
-    }
+  // Press on an item and move a few pixels: NEXUS starts a native drag (GTK), so other
+  // apps get real file URLs / text and NEXUS learns for sure whether the drop was taken
+  // (see notch.finishDragOut).
+  let press: { id: string; x: number; y: number } | null = null;
+
+  function onPointerDown(e: PointerEvent, it: ShelfItem) {
+    if (e.button !== 0 || it.missing || (e.target as HTMLElement).closest("button")) return;
+    press = { id: it.id, x: e.clientX, y: e.clientY };
   }
 
-  async function onDragEnd(e: DragEvent, it: ShelfItem) {
-    const effect = e.dataTransfer?.dropEffect ?? "none";
-    const accepted = effect !== "none" && !selfDrop && !notch.selfDropped;
-    notch.dragOutId = null;
-    notch.selfDropped = false;
-    overId = null;
-    if (accepted && notch.n.shelf.remove_after_drop) {
-      // Only this item, only now that the other app has it.
-      await api.shelfRemove(it.id).catch(() => {});
-      await notch.refreshShelf();
+  function onPointerMove(e: PointerEvent) {
+    if (!press || notch.dragOutId) return;
+    if (!(e.buttons & 1)) {
+      press = null;
+      return;
     }
+    if (Math.hypot(e.clientX - press.x, e.clientY - press.y) < 5) return;
+    const id = press.id;
+    press = null;
+    notch.dragOutId = id;
+    notch.selfDropped = false;
+    api.shelfDrag(id).catch(() => (notch.dragOutId = null));
   }
 
   /** Reorder: drop one Shelf item onto another (text items arrive here; files via the window's drop event). */
@@ -62,7 +55,7 @@
     if (!notch.dragOutId) return;
     e.preventDefault();
     e.stopPropagation();
-    selfDrop = true;
+    notch.selfDropped = true;
     notch.moveShelf(notch.dragOutId, it.id);
   }
 
@@ -104,6 +97,8 @@
   }
 </script>
 
+<svelte:window onpointermove={onPointerMove} onpointerup={() => (press = null)} />
+
 <div class="head">
   <span class="n-label">Shelf</span>
   <span class="n-count">{notch.shelf.length}</span>
@@ -119,10 +114,10 @@
   <div class="items" role="group" aria-label="Shelf items">
     {#each notch.shelf as it, i (it.id)}
       <div class="item" class:missing={it.missing} class:over={overId === it.id} class:out={notch.dragOutId === it.id}
-        role="button" aria-roledescription="Shelf item" tabindex="0" data-shelf={it.id} draggable={!it.missing}
+        role="button" aria-roledescription="Shelf item" tabindex="0" data-shelf={it.id} draggable="false"
         title={it.missing ? `${it.path}\nThis file was moved or deleted.` : it.kind === "file" ? it.path : it.text.slice(0, 400)}
         aria-label={`${it.name}, ${shelfType(it)}${it.missing ? ", missing" : ""}. Drag out to use it. Alt+arrows to move, Delete to remove.`}
-        ondragstart={(e) => onDragStart(e, it)} ondragend={(e) => onDragEnd(e, it)}
+        ondragstart={(e) => e.preventDefault()} onpointerdown={(e) => onPointerDown(e, it)}
         ondragover={(e) => onItemDragOver(e, it)} ondragleave={() => (overId = overId === it.id ? null : overId)} ondrop={(e) => onItemDrop(e, it)}
         onkeydown={(e) => onKey(e, i)}
         animate:flip={{ duration: dur }} in:scale={{ duration: dur, start: 0.6 }} out:fly={{ duration: dur * 0.7, y: -16 }}>

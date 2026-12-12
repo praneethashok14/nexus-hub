@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.0.0 (2026-12-12)
+
+First stable release (after 0.2.0). Pick the provider and model everywhere you can Ask AI, and the Shelf drag-out fix.
+
+- NEXUS Notch: the AI panel has provider and model pickers (with the model list from
+  the provider, or type any model name). Switching mid-conversation continues the
+  same chat with the new model.
+- `nexus --ask "question" --provider ID --model NAME` asks with a specific provider
+  and model (used by the Ask AI widget in nexus-widgets 1.1.0).
+- `nexus --models` prints the turned-on providers and their models as JSON and exits,
+  without opening a window.
+- Automation's "Ask AI and notify" suggests the provider's models.
+- (Already had pickers: AI Chat and Nexus Search's Ask AI.)
+- Fixed: dragging an item out of the Shelf into another app didn't work on Plasma.
+  The Shelf now starts a native system drag (like Dolphin), so apps get real file
+  URLs or text, and NEXUS knows for sure whether the drop was taken before it
+  removes the item.
+
 ## 0.2.0 (2026-12-12)
 
 NEXUS Notch and AI tools. Both are part of NEXUS itself: same process, settings,
