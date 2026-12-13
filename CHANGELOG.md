@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.2 (2026-12-13)
+
+- New NEXUS logo (replaces the one from 1.0.1): the liquid glass tile with the white "N"
+  and sparkle, used exactly as designed in Figma. Shipped as PNG sizes from 16 to 512 px
+  (the scalable SVG icon is no longer installed, since SVG renderers drop the glass
+  effect); also the window/tray icon, sidebar and README.
+
 ## 1.0.1 (2026-12-12)
 
 - New NEXUS logo: the blue-to-violet tile with the "N" and sparkle, now in liquid glass

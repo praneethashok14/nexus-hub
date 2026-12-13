@@ -139,3 +139,15 @@ cd ../aur_create/nexus-hub
 cp ../../nexus-hub-git/aur/PKGBUILD ../../nexus-hub-git/aur/.SRCINFO .
 git add PKGBUILD .SRCINFO && git commit -m "Update to 1.0.1" && git push
 ```
+
+## Releasing 1.0.2 (new logo)
+
+```bash
+cd ~/Documents/"pranee kutti"/nexus-hub-git
+git add -A && git commit -m "NEXUS 1.0.2: new logo"
+git push origin main
+git tag -a v1.0.2 -m "NEXUS 1.0.2" && git push origin v1.0.2
+cd ../aur_create/nexus-hub
+cp ../../nexus-hub-git/aur/PKGBUILD ../../nexus-hub-git/aur/.SRCINFO .
+git add PKGBUILD .SRCINFO && git commit -m "Update to 1.0.2" && git push
+```
