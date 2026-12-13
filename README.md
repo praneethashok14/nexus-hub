@@ -3,7 +3,7 @@
 # NEXUS
 
 A productivity hub for KDE Plasma on Arch and CachyOS: Nexus Search (Meta+Space),
-the NEXUS Notch (a floating island at the top of the screen), AI chat with six providers and tools, a command palette, a system monitor, quick actions, clipboard history, automation
+the NEXUS Notch (a floating island at the top of the screen), AI chat with six providers and tools, a command palette, a system monitor, quick actions, clipboard history, NEXUS Drop file sharing (LocalSend and AirDrop), automation
 rules and extensions, in one plain, native-feeling window.
 
 Rust backend (Tauri 2), HTML frontend (Svelte + TypeScript), SQLite storage,
@@ -78,6 +78,29 @@ music, and (if you allow) find files, read clipboard history and run commands, w
 always ask first. Pick defaults in Settings → AI providers → Tools and per chat with the
 wrench button; each call shows up in the reply. Your model needs tool support
 (e.g. `llama3.1`, `qwen3`, `mistral`, GPT, Claude, Gemini).
+
+**NEXUS Drop (Ctrl+7):** send files, folders and messages to devices nearby. Drop files
+on the page (or use Add files / Add folder), then click a device. Nearby devices show
+up from two protocols, in one list:
+
+- **LocalSend**: any device with the free [LocalSend](https://localsend.org) app
+  (Android, iPhone, Windows, macOS, Linux) on the same network. Nothing to set up.
+  If devices don't appear, click *Scan network*, and allow the ports in your firewall:
+  `sudo ufw allow 53317/tcp && sudo ufw allow 53317/udp` (Drop shows the right command).
+- **AirDrop**: real AirDrop to iPhones, iPads and Macs, with limits. It needs
+  [OWL](https://github.com/seemoo-lab/owl) (an open AWDL implementation, run as root)
+  and [OpenDrop](https://github.com/Joss943/opendrop) 0.16+
+  (`pipx install git+https://github.com/Joss943/opendrop.git`), and a Wi-Fi card that
+  supports *active* monitor mode with frame injection (most built-in Intel cards don't;
+  a USB adapter with an Atheros AR9271/AR9280 chip does). OWL takes over that card while
+  it runs. On the Apple device, set AirDrop to *Everyone for 10 Minutes* and keep the
+  Share sheet open; "Contacts Only" and Bluetooth wake-up aren't possible on Linux. Turn
+  it on in Drop → settings, and use *Details* to see what this computer is missing.
+
+Every incoming transfer asks you first. Files go to `~/Downloads` (or the folder you
+choose) and never replace an existing file. Send from elsewhere too: Alt+Enter on a file
+in Nexus Search, the share button on a Shelf item, Dolphin's right-click
+*Send with NEXUS Drop*, or `nexus --drop FILE...`.
 
 **Plasma widgets:** install `nexus-widgets` for desktop and panel widgets
 (Nexus Search, Ask AI, System Monitor, Clipboard). They hand everything to NEXUS; Ask AI

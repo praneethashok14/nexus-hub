@@ -1,5 +1,35 @@
 # Changelog
 
+## 1.1.0 (2026-12-13)
+
+**NEXUS Drop**: share files with nearby devices, built into the Dashboard (new **Drop**
+section, Ctrl+7) and into Nexus Search, the Shelf and Dolphin. One list of nearby devices,
+two real protocols:
+
+- **LocalSend** (protocol v2.2, implemented natively in Rust): works with the LocalSend
+  apps on Android, iPhone/iPad, Windows, macOS and Linux on the same network. HTTPS with
+  the same self-signed identity scheme as LocalSend (and mutual TLS, so a sender can't
+  pretend to be another device), multicast discovery plus an optional network scan,
+  files, whole folders and text messages, optional PIN. Tested both ways against the
+  official LocalSend client (localsend-cli 1.19.1).
+- **AirDrop** through OpenDrop (maintained fork, 0.16+) and OWL, which you install
+  yourself. It only runs over AWDL (the `awdl0` link OWL creates), so ordinary Wi-Fi is
+  never labelled AirDrop. It needs a Wi-Fi card with active monitor mode and frame
+  injection; Apple devices must be set to "Everyone for 10 Minutes". Drop → Connections →
+  Details checks this computer step by step and says exactly what's missing.
+- Incoming transfers always wait for **Accept** (with a desktop notification, declined
+  automatically after 2 minutes, or 60 s for AirDrop). Names are checked (no `..`,
+  absolute paths or control characters), files are written to a private staging folder
+  first, checked for size and checksum, and never replace an existing file or folder
+  (`photo (1).jpg`, `Album (1)/`).
+- Progress, speed and time left for every transfer, cancel at any time, and history.
+- Send from anywhere: drag files onto the Drop page, Alt+Enter (or the share button) on a
+  file in Nexus Search, the share button on a Shelf item, Dolphin's right-click
+  "Send with NEXUS Drop", or `nexus --drop FILE...`.
+- Nothing goes to the internet: only addresses on your local network are contacted.
+- Package: `python` and `iw` are new optional dependencies (AirDrop only). The AirDrop
+  helper script is GPL-3.0-or-later because it uses OpenDrop; the rest stays MIT.
+
 ## 1.0.2 (2026-12-13)
 
 - New NEXUS logo (replaces the one from 1.0.1): the liquid glass tile with the white "N"

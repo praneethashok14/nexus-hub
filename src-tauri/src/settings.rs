@@ -18,7 +18,73 @@ pub struct Settings {
     pub startup: Startup,
     pub search: SearchSettings,
     pub notch: NotchSettings,
+    pub drop: DropSettings,
     pub disabled_extensions: Vec<String>,
+}
+
+/// NEXUS Drop: AirDrop + LocalSend file sharing.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(default)]
+pub struct DropSettings {
+    pub enabled: bool,
+    /// Accept requests from other devices (always asked, never automatic).
+    pub receive: bool,
+    /// Name other devices see; empty = this computer's host name.
+    pub device_name: String,
+    /// Where received files go; empty = ~/Downloads.
+    pub receive_dir: String,
+    /// Bring up the Dashboard when a request arrives (a notification is always shown).
+    pub show_on_request: bool,
+    pub localsend: LocalSendSettings,
+    pub airdrop: AirDropSettings,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(default)]
+pub struct LocalSendSettings {
+    pub enabled: bool,
+    pub port: u16,
+    /// Encrypted (HTTPS, the LocalSend default). Off = plain HTTP like LocalSend's "encryption off".
+    pub https: bool,
+    /// Senders must enter this PIN (empty = no PIN).
+    pub pin: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(default)]
+pub struct AirDropSettings {
+    /// Off by default: needs OWL + OpenDrop and a suitable Wi-Fi card.
+    pub enabled: bool,
+    /// AWDL interface created by OWL.
+    pub interface: String,
+    /// Python with OpenDrop; empty = found from the `opendrop` command.
+    pub python: String,
+}
+
+impl Default for DropSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            receive: true,
+            device_name: String::new(),
+            receive_dir: String::new(),
+            show_on_request: true,
+            localsend: LocalSendSettings::default(),
+            airdrop: AirDropSettings::default(),
+        }
+    }
+}
+
+impl Default for LocalSendSettings {
+    fn default() -> Self {
+        Self { enabled: true, port: 53317, https: true, pin: String::new() }
+    }
+}
+
+impl Default for AirDropSettings {
+    fn default() -> Self {
+        Self { enabled: false, interface: "awdl0".into(), python: String::new() }
+    }
 }
 
 /// NEXUS Notch: the Dynamic Island-style bar at the top of the screen.
@@ -250,7 +316,7 @@ pub struct Startup {
 }
 
 pub const SECTIONS: &[&str] = &[
-    "home", "chat", "palette", "monitor", "actions", "clipboard", "automation", "extensions", "settings",
+    "home", "chat", "palette", "monitor", "actions", "clipboard", "drop", "automation", "extensions", "settings",
 ];
 
 pub fn default_widgets() -> Vec<Widget> {
@@ -322,6 +388,7 @@ impl Default for Settings {
             startup: Startup::default(),
             search: SearchSettings::default(),
             notch: NotchSettings::default(),
+            drop: DropSettings::default(),
             disabled_extensions: vec![],
         }
     }
@@ -330,9 +397,13 @@ impl Default for Settings {
 impl Settings {
     /// Fill in anything an older or hand-edited file is missing.
     fn normalize(mut self) -> Self {
-        for s in SECTIONS {
+        for (k, s) in SECTIONS.iter().enumerate() {
             if !self.sidebar.items.iter().any(|i| i.id == *s) {
-                self.sidebar.items.push(SidebarItem { id: s.to_string(), visible: true });
+                // A new section (e.g. Drop) goes after the one it follows by default, or
+                // before Settings, never after it.
+                let after = k.checked_sub(1).and_then(|p| self.sidebar.items.iter().position(|i| i.id == SECTIONS[p])).map(|i| i + 1);
+                let at = after.or_else(|| self.sidebar.items.iter().position(|i| i.id == "settings")).unwrap_or(self.sidebar.items.len());
+                self.sidebar.items.insert(at, SidebarItem { id: s.to_string(), visible: true });
             }
         }
         self.sidebar.items.retain(|i| SECTIONS.contains(&i.id.as_str()));
@@ -381,6 +452,15 @@ impl Settings {
         n.translucency = n.translucency.min(100);
         n.notification_secs = n.notification_secs.clamp(2, 60);
         n.shelf.max_items = n.shelf.max_items.clamp(1, 500);
+        let d = &mut self.drop;
+        if d.localsend.port < 1024 {
+            d.localsend.port = 53317;
+        }
+        d.localsend.pin = d.localsend.pin.trim().chars().filter(|c| c.is_ascii_alphanumeric()).take(32).collect();
+        d.device_name = d.device_name.trim().chars().filter(|c| !c.is_control()).take(64).collect();
+        if d.airdrop.interface.trim().is_empty() || d.airdrop.interface.contains('/') {
+            d.airdrop.interface = "awdl0".into();
+        }
         self
     }
 
@@ -424,6 +504,18 @@ mod tests {
         assert_eq!(s.theme, "dark");
         assert!(s.sidebar.items.iter().any(|i| i.id == "clipboard"));
         assert!(s.sidebar.items.iter().find(|i| i.id == "settings").unwrap().visible);
+    }
+
+    #[test]
+    fn new_section_lands_in_its_place() {
+        let db = Db::open_in_memory().unwrap();
+        let mut s = Settings::load(&db);
+        s.sidebar.items.retain(|i| i.id != "drop");
+        let s = s.save(&db).unwrap();
+        let ids: Vec<&str> = s.sidebar.items.iter().map(|i| i.id.as_str()).collect();
+        assert_eq!(ids, SECTIONS.to_vec());
+        assert!(s.drop.enabled && s.drop.receive && !s.drop.airdrop.enabled);
+        assert_eq!(s.drop.localsend.port, 53317);
     }
 
     #[test]

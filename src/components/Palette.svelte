@@ -30,6 +30,8 @@
     run: () => void | Promise<void>;
     /** "stay": keep the launcher open (a view inside it, or navigation in the main window). */
     stay?: boolean;
+    /** Second action (Alt+Enter or its button), e.g. "Send with NEXUS Drop" for files. */
+    alt?: { title: string; icon: string; run: () => void | Promise<void> };
   }
   interface Scored { it: Item; s: number }
 
@@ -240,6 +242,7 @@
           key: `file:${f.path}`, title: f.name, subtitle: tilde(f.path), meta: f.is_dir ? "Folder" : when(f.modified),
           group: f.is_dir ? "Folders" : "Files", icon: f.is_dir ? "Folder" : "FileText",
           run: async () => { await app.attempt(() => api.openTarget(f.path)); },
+          alt: { title: "Send with NEXUS Drop (Alt+Enter)", icon: "Share2", run: () => api.dropStage([f.path]) },
         };
         // Files rank a bit below apps and commands with the same name.
         const s = score(q, f.name);
@@ -285,6 +288,13 @@
     app.finished();
   }
 
+  async function chooseAlt(it: Item) {
+    if (!it.alt) return;
+    await app.attempt(async () => it.alt!.run());
+    done();
+    app.finished();
+  }
+
   async function onKey(e: KeyboardEvent) {
     if (e.key === "ArrowDown") {
       e.preventDefault();
@@ -298,6 +308,9 @@
     } else if (e.key === "PageUp") {
       e.preventDefault();
       selected = Math.max(0, selected - 8);
+    } else if (e.key === "Enter" && e.altKey && items[selected]?.alt) {
+      e.preventDefault();
+      chooseAlt(items[selected]);
     } else if (e.key === "Enter") {
       e.preventDefault();
       choose(items[selected]);
@@ -528,6 +541,9 @@
           {#if it.subtitle}<span class="muted small ellipsis">{it.subtitle}</span>{/if}
         </span>
         {#if it.meta}<span class="muted small meta">{it.meta}</span>{/if}
+        {#if it.alt && i === selected}
+          <button class="alt-btn" title={it.alt.title} aria-label={it.alt.title} onclick={(e) => { e.stopPropagation(); chooseAlt(it); }}><Icon name={it.alt.icon} size={14} /></button>
+        {/if}
         {#if i === selected}<Icon name="CornerDownLeft" size={14} class="enter" />{/if}
       </div>
     {:else}
@@ -670,6 +686,7 @@
   .text { display: flex; flex-direction: column; min-width: 0; flex: 1; line-height: 1.25; }
   .title { font-weight: 500; }
   .meta { white-space: nowrap; flex-shrink: 0; }
+  .alt-btn { width: 24px; height: 24px; padding: 0; flex-shrink: 0; }
   .list-item :global(.enter) { opacity: 0.6; flex-shrink: 0; }
   img { object-fit: contain; flex-shrink: 0; }
   .bar { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--border); }

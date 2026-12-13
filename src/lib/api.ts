@@ -16,8 +16,46 @@ export interface Settings {
   startup: { autostart: boolean; start_hidden: boolean; close_to_tray: boolean };
   search: { engine: string; custom_url: string; files: boolean; settings_pages: boolean };
   notch: NotchSettings;
+  drop: DropSettings;
   disabled_extensions: string[];
 }
+export interface DropSettings {
+  enabled: boolean;
+  receive: boolean;
+  device_name: string;
+  receive_dir: string;
+  show_on_request: boolean;
+  localsend: { enabled: boolean; port: number; https: boolean; pin: string };
+  airdrop: { enabled: boolean; interface: string; python: string };
+}
+export interface DropRoute { protocol: "localsend" | "airdrop"; id: string; address: string; port: number; last_seen: number; detail: string }
+export interface DropDevice { id: string; name: string; kind: string; model: string | null; routes: DropRoute[]; preferred: "localsend" | "airdrop" }
+export interface DropRequest {
+  id: string; protocol: "localsend" | "airdrop"; sender: string; sender_kind: string; sender_model: string | null; address: string;
+  fingerprint: string | null; files: { name: string; size: number; mime: string }[]; total: number; message: string | null;
+  urls: string[]; preview: string | null; dest: string; free_space: number | null; received_at: number; expires_at: number;
+}
+export interface DropTransferFile { name: string; size: number; done: number; state: string; path: string | null; error: string | null }
+export interface DropTransfer {
+  id: string; direction: "send" | "receive"; protocol: "localsend" | "airdrop"; peer: string; peer_kind: string;
+  files: DropTransferFile[]; total: number; done: number;
+  state: "preparing" | "waiting" | "pin" | "transferring" | "done" | "declined" | "failed" | "cancelled";
+  error: string | null; started: number; finished: number | null; speed: number; measurable: boolean;
+  location: string | null; message: string | null;
+}
+export interface DropStatus { state: "off" | "starting" | "ready" | "unavailable" | "error" | ""; message: string }
+export interface DropSnapshot {
+  name: string; receiving: boolean; fingerprint: string; port: number;
+  localsend: DropStatus; airdrop: DropStatus; devices: DropDevice[]; requests: DropRequest[]; transfers: DropTransfer[];
+}
+export interface DropHistory {
+  id: string; direction: "send" | "receive"; protocol: string; peer: string; peer_kind: string; items: string[];
+  count: number; bytes: number; status: string; error: string | null; location: string | null; message: string | null;
+  started: number; finished: number;
+}
+export interface AirDropCheck { ready: boolean; summary: string; interface: string; items: { id: string; label: string; ok: boolean | null; detail: string }[] }
+export interface NetCheck { interfaces: [string, string][]; port: number; server: boolean; multicast: boolean; firewall: string; firewall_hint: string }
+export interface StagedItem { path: string; name: string; is_dir: boolean; size: number }
 export type NotchFeature = "media" | "notifications" | "clipboard" | "ai" | "system" | "shortcuts" | "shelf";
 export interface NotchSettings {
   enabled: boolean;
@@ -257,6 +295,23 @@ export const api = {
   shelfReorder: (ids: string[]) => invoke<void>("shelf_reorder", { ids }),
   shelfReveal: (path: string) => invoke<void>("shelf_reveal", { path }),
   shelfDrag: (id: string) => invoke<void>("shelf_drag", { id }),
+
+  dropState: () => invoke<DropSnapshot>("drop_state"),
+  dropHistory: (limit?: number) => invoke<DropHistory[]>("drop_history", { limit }),
+  dropHistoryClear: () => invoke<void>("drop_history_clear"),
+  dropRefresh: (scan = false) => invoke<void>("drop_refresh", { scan }),
+  dropSend: (device: string, paths: string[], text: string | null = null, protocol: string | null = null) =>
+    invoke<string>("drop_send", { device, paths, text, protocol }),
+  dropDecide: (id: string, accept: boolean) => invoke<void>("drop_decide", { id, accept }),
+  dropCancel: (id: string) => invoke<void>("drop_cancel", { id }),
+  dropSendPin: (id: string, pin: string | null) => invoke<void>("drop_send_pin", { id, pin }),
+  dropDismiss: (id: string | null = null) => invoke<void>("drop_dismiss", { id }),
+  dropAirdropCheck: () => invoke<AirDropCheck>("drop_airdrop_check"),
+  dropNetworkCheck: () => invoke<NetCheck>("drop_network_check"),
+  /** Open the Dashboard's Drop page with these files ready to send (Search, Shelf). */
+  dropStage: (paths: string[]) => invoke<void>("drop_stage", { paths }),
+  dropReveal: (path: string) => invoke<void>("drop_reveal", { path }),
+  dropDescribe: (paths: string[]) => invoke<StagedItem[]>("drop_describe", { paths }),
 
   dataClear: (what: "chats" | "clipboard" | "recent_apps" | "shelf") => invoke<void>("data_clear", { what }),
   dataExport: (path: string) => invoke<void>("data_export", { path }),

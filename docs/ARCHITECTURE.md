@@ -86,6 +86,34 @@ through.
 - Settings live in `Settings.notch`; `settings_set` re-places the window when its
   position settings change.
 
+## NEXUS Drop
+
+`src-tauri/src/drop/` with the page `src/pages/Drop.svelte`. One `DropService` (Tauri
+managed state) owns the device list, incoming requests, transfers and history (table
+`drop_history`); two protocol backends sit behind it and the UI only sees the unified
+`Snapshot` (event `drop-changed`, sent at most 4 times a second).
+
+- `localsend.rs`: LocalSend protocol v2.2, native. Identity = self-signed RSA-2048 cert
+  (`~/.local/share/nexus/drop/`), fingerprint = uppercase SHA-256 of its DER. Discovery:
+  UDP multicast 224.0.0.167:53317 (`announce`, answered with `POST /register` or a UDP
+  reply) and an optional /24 HTTP scan. Server: hyper + tokio-rustls, client certificates
+  requested and checked against the fingerprint a sender claims; `prepare-upload` waits
+  for the user (`DropService::ask`), one session at a time (409), repeated declines or
+  wrong PINs get 429. Uploads stream into `~/.cache/nexus/drop/<id>/` (0700), are checked
+  for size and SHA-256 (422), then hard-linked into place (`files::place_file`, never
+  overwriting). Client: reqwest with a pinned-fingerprint verifier and our client cert,
+  never through a proxy, only to local-network addresses (`is_local`).
+- `airdrop.rs`: OpenDrop + OWL, both GPL-3.0 and installed by the user. NEXUS runs
+  `data/drop/nexus-airdrop-bridge.py` (GPL-3.0-or-later) with the Python from the
+  `opendrop` script's shebang and talks JSON lines over stdin/stdout. Auto-accept is off,
+  so every AirDrop `/Ask` waits for `decide`. Only started when the AWDL interface exists
+  (`check` lists Wi-Fi card, monitor mode, OWL, `awdl0`, OpenDrop, helper). Received files
+  land in a staging folder and are moved with `files::place_file`/`place_dir`.
+- `files.rs`: name checks (`sanitize_rel_path`), placement without overwriting, folder
+  expansion for sending, MIME types.
+- Entry points: `drop_stage` (Search Alt+Enter, Shelf), `nexus --drop` (Dolphin service
+  menu `data/io.github.praneethashok14.nexus-drop.desktop`), the `cli` event kind `drop`.
+
 ## AI tools
 
 `ai/tools.rs` defines the tools (name, description, JSON-schema parameters) and runs

@@ -104,6 +104,26 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE conversations ADD COLUMN tools TEXT;
     ALTER TABLE messages ADD COLUMN tools TEXT NOT NULL DEFAULT '';
     "#,
+    // 5: NEXUS Drop transfer history (names and folders, never file contents).
+    r#"
+    CREATE TABLE drop_history (
+        id TEXT PRIMARY KEY,
+        direction TEXT NOT NULL,
+        protocol TEXT NOT NULL,
+        peer TEXT NOT NULL,
+        peer_kind TEXT NOT NULL DEFAULT '',
+        items TEXT NOT NULL DEFAULT '[]',
+        count INTEGER NOT NULL DEFAULT 0,
+        bytes INTEGER NOT NULL DEFAULT 0,
+        status TEXT NOT NULL,
+        error TEXT,
+        location TEXT,
+        message TEXT,
+        started INTEGER NOT NULL,
+        finished INTEGER NOT NULL
+    );
+    CREATE INDEX drop_history_finished ON drop_history(finished);
+    "#,
 ];
 
 pub fn data_dir() -> PathBuf {

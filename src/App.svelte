@@ -13,13 +13,14 @@
   import Monitor from "./pages/Monitor.svelte";
   import Actions from "./pages/Actions.svelte";
   import ClipboardPage from "./pages/Clipboard.svelte";
+  import Drop from "./pages/Drop.svelte";
   import Automation from "./pages/Automation.svelte";
   import Extensions from "./pages/Extensions.svelte";
   import SettingsPage from "./pages/Settings.svelte";
 
   const PAGES: Record<SectionId, any> = {
     home: Home, chat: Chat, palette: PalettePage, monitor: Monitor, actions: Actions,
-    clipboard: ClipboardPage, automation: Automation, extensions: Extensions, settings: SettingsPage,
+    clipboard: ClipboardPage, drop: Drop, automation: Automation, extensions: Extensions, settings: SettingsPage,
   };
 
   let visited = $state<Record<string, boolean>>({ home: true });

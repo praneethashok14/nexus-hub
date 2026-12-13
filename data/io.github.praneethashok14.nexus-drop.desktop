@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Service
+MimeType=all/all;
+X-KDE-ServiceTypes=KonqPopupMenu/Plugin
+Actions=sendWithNexusDrop;
+
+[Desktop Action sendWithNexusDrop]
+Name=Send with NEXUS Drop
+Icon=nexus
+Exec=nexus --drop %F

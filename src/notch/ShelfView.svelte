@@ -128,6 +128,7 @@
         <div class="meta ellipsis">{it.missing ? "Missing" : `${shelfType(it)}${it.kind === "file" && !it.is_dir ? ` · ${bytes(it.size)}` : ""}`}</div>
         <div class="actions">
           {#if it.kind === "file"}
+            <button class="n-btn tiny" title="Send with NEXUS Drop" aria-label="Send with NEXUS Drop" onclick={() => api.dropStage([it.path])} disabled={it.missing}><Icon name="Share2" size={13} /></button>
             <button class="n-btn tiny" title="Show in folder" aria-label="Show in folder" onclick={() => api.shelfReveal(it.path)} disabled={it.missing}><Icon name="FolderOpen" size={13} /></button>
           {:else}
             <button class="n-btn tiny" title="Copy" aria-label="Copy" onclick={() => copyText(it)}><Icon name={flash === it.id ? "Check" : "Copy"} size={13} /></button>

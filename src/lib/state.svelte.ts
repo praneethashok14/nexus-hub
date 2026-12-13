@@ -7,6 +7,7 @@ export const SECTIONS = [
   { id: "monitor", label: "System Monitor", icon: "Activity" },
   { id: "actions", label: "Quick Actions", icon: "Zap" },
   { id: "clipboard", label: "Clipboard", icon: "Clipboard" },
+  { id: "drop", label: "Drop", icon: "Share2" },
   { id: "automation", label: "Automation", icon: "Workflow" },
   { id: "extensions", label: "Extensions", icon: "Puzzle" },
   { id: "settings", label: "Settings", icon: "Settings" },
@@ -28,6 +29,8 @@ class AppState {
   /** Provider and model for the next prefilled chat (`nexus --ask … --provider … --model …`). */
   chatModel = $state<{ provider: string; model: string } | null>(null);
   prefersDark = $state(false);
+  /** Files handed to NEXUS Drop (Search, Shelf, `nexus --drop`), picked up by the Drop page. */
+  dropPaths = $state<string[] | null>(null);
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
   private toastId = 0;
 
@@ -89,6 +92,15 @@ class AppState {
       return;
     }
     if (kind === "palette") this.paletteOpen = true;
+    else if (kind === "drop") {
+      try {
+        const paths = JSON.parse(value || "[]");
+        if (Array.isArray(paths)) this.dropPaths = paths.filter((p) => typeof p === "string");
+      } catch {
+        /* ignore */
+      }
+      this.go("drop");
+    }
     else if (kind === "section" && SECTIONS.some((s) => s.id === value)) this.go(value as SectionId);
     else if (kind === "chat") {
       this.openChatId = value || "new";

@@ -8,6 +8,7 @@ import {
   Palette, Database, Rocket, Ellipsis, Square, ExternalLink, FolderOpen, Code, Music, Camera, Mail, Power,
   Wifi, Package, Keyboard, Undo2, LayoutGrid, Bookmark, Bluetooth, File, FileText, ArrowLeft, CornerDownLeft, SquareTerminal,
   Inbox, Image, Film, SkipBack, SkipForward, Cable, WifiOff, ChevronLeft, ChevronRight, Plug, Wrench, Hammer, BellOff, CircleCheck, Upload,
+  Share2, Smartphone, Tablet, Laptop, Server, Radar, ShieldCheck, Ban, MessageSquareText, FolderUp, LoaderCircle, SendHorizontal, CircleX, Router,
 } from "@lucide/svelte";
 
 const ICONS: Record<string, any> = {
@@ -20,6 +21,7 @@ const ICONS: Record<string, any> = {
   Palette, Database, Rocket, Ellipsis, Square, ExternalLink, FolderOpen, Code, Music, Camera, Mail, Power,
   Wifi, Package, Keyboard, Undo2, LayoutGrid, Bookmark, Bluetooth, File, FileText, ArrowLeft, CornerDownLeft, SquareTerminal,
   Inbox, Image, Film, SkipBack, SkipForward, Cable, WifiOff, ChevronLeft, ChevronRight, Plug, Wrench, Hammer, BellOff, CircleCheck, Upload,
+  Share2, Smartphone, Tablet, Laptop, Server, Radar, ShieldCheck, Ban, MessageSquareText, FolderUp, LoaderCircle, SendHorizontal, CircleX, Router,
 };
 
 /** Icon names users can pick for their own actions. */

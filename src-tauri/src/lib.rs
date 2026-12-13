@@ -6,6 +6,7 @@ pub mod clipboard;
 pub mod commands;
 pub mod db;
 pub mod desktop;
+pub mod drop;
 pub mod extensions;
 pub mod media;
 pub mod notch;
@@ -33,6 +34,18 @@ fn cli_request(args: &[String]) -> Option<(String, String)> {
             "--palette" => return Some(("palette".into(), String::new())),
             "--search" => return Some(("search".into(), String::new())),
             "--section" => return it.next().map(|s| ("section".into(), s.clone())),
+            // NEXUS Drop: `nexus --drop FILE...` (Dolphin's "Send with NEXUS Drop").
+            "--drop" => {
+                let paths: Vec<String> = it
+                    .by_ref()
+                    .filter(|p| !p.starts_with("--"))
+                    .map(|p| {
+                        let p = if p.starts_with("file://") { shelf::path_from_uri(p).unwrap_or_else(|| p.clone()) } else { p.clone() };
+                        std::fs::canonicalize(&p).map(|c| c.to_string_lossy().to_string()).unwrap_or(p)
+                    })
+                    .collect();
+                return Some(("drop".into(), serde_json::to_string(&paths).unwrap_or_else(|_| "[]".into())));
+            }
             // Used by the Plasma widgets: a new AI Chat that sends the question right away.
             "--ask" => {
                 let text = it.next().filter(|s| !s.trim().is_empty())?.clone();
@@ -208,6 +221,8 @@ pub fn run() {
             media::start_watcher(handle.clone());
             notifications::start_watcher(handle.clone());
             notch::sync(&handle, &s);
+            // NEXUS Drop: LocalSend + AirDrop backends, one service for every window.
+            app.manage(drop::DropService::start(handle.clone(), db.clone()));
             if args.iter().any(|a| a == "--search") {
                 // Give the search page a moment to load before showing it.
                 let h = handle.clone();
@@ -324,6 +339,20 @@ pub fn run() {
             notch::commands::shelf_reorder,
             notch::commands::shelf_reveal,
             notch::commands::shelf_drag,
+            drop::commands::drop_state,
+            drop::commands::drop_history,
+            drop::commands::drop_history_clear,
+            drop::commands::drop_refresh,
+            drop::commands::drop_send,
+            drop::commands::drop_decide,
+            drop::commands::drop_cancel,
+            drop::commands::drop_send_pin,
+            drop::commands::drop_dismiss,
+            drop::commands::drop_airdrop_check,
+            drop::commands::drop_network_check,
+            drop::commands::drop_stage,
+            drop::commands::drop_reveal,
+            drop::commands::drop_describe,
         ])
         .run(tauri::generate_context!())
         .expect("error while running NEXUS");
@@ -347,5 +376,9 @@ mod tests {
         let v: serde_json::Value = serde_json::from_str(&v).unwrap();
         assert_eq!((v["text"].as_str(), v["provider"].as_str(), v["model"].as_str()), (Some("hi"), Some("anthropic"), Some("claude-x")));
         assert_eq!(a(&["nexus", "--ask", "hi", "--provider", ""]), Some(("ask".into(), "hi".into())));
+        let (k, v) = a(&["nexus", "--drop", "/nonexistent/a b.txt", "file:///tmp/x%20y"]).unwrap();
+        assert_eq!(k, "drop");
+        let v: Vec<String> = serde_json::from_str(&v).unwrap();
+        assert_eq!(v, vec!["/nonexistent/a b.txt".to_string(), "/tmp/x y".to_string()]);
     }
 }
