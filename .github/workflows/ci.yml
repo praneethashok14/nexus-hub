@@ -18,7 +18,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: src-tauri
+          workspaces: |
+            src-tauri
+            vd
       - name: Install system libraries
         run: |
           sudo apt-get update
@@ -30,6 +32,8 @@ jobs:
         run: npm run build
       - name: Rust tests
         run: cargo test --locked --manifest-path src-tauri/Cargo.toml
+      - name: Virtual Desktop host tests
+        run: cargo test --locked --manifest-path vd/Cargo.toml
       - name: Release build
         run: cargo build --locked --release --manifest-path src-tauri/Cargo.toml --features tauri/custom-protocol
 

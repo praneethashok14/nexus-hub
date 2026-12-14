@@ -1,0 +1,312 @@
+//! Types shared by NEXUS Hub and `nexus-vd-host`.
+//!
+//! ## Local control API
+//!
+//! Unix socket at [`socket_path`] (directory 0700, socket 0600). The host serves only
+//! processes of its own user (checked with `SO_PEERCRED`). One JSON object per line:
+//!
+//! ```text
+//! → {"id":1,"cmd":"status","args":{}}
+//! ← {"id":1,"ok":true,"data":{…}}
+//! ← {"id":1,"ok":false,"error":"…"}
+//! ```
+//!
+//! Commands: `configure` [`HostConfig`], `status` → [`Status`], `platform` →
+//! `Vec<`[`Check`]`>`, `displays` → [`DisplaysReport`], `pair_start` → [`PairingInfo`],
+//! `pair_cancel`, `pair_decide {id, accept}`, `device_rename {id, name}`,
+//! `device_revoke {id}`, `device_disconnect {id}`, `shutdown`, and `subscribe`, after
+//! which the connection only carries [`Event`] lines.
+//!
+//! ## Client protocol (remote devices)
+//!
+//! WSS at `/ws` on the host's port, JSON text frames tagged by `t`: see
+//! [`ClientMsg`] and [`HostMsg`].
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::path::PathBuf;
+
+/// Default TCP port for the HTTPS/WSS server (LocalSend, used by NEXUS Drop, is 53317).
+pub const DEFAULT_PORT: u16 = 53318;
+/// Client protocol version.
+pub const PROTO_VERSION: u32 = 1;
+/// mDNS service type announced by the host.
+pub const MDNS_SERVICE: &str = "_nexus-vd._tcp.local.";
+
+/// `$XDG_RUNTIME_DIR/nexus/vd.sock` (or `/run/user/<uid>/nexus/vd.sock`).
+pub fn socket_path() -> PathBuf {
+    let base = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(|| {
+        use std::os::unix::fs::MetadataExt;
+        let uid = std::fs::metadata("/proc/self").map(|m| m.uid()).unwrap_or(0);
+        PathBuf::from(format!("/run/user/{uid}"))
+    });
+    base.join("nexus").join("vd.sock")
+}
+
+// ---------- local API ----------
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct Request {
+    pub id: u64,
+    pub cmd: String,
+    #[serde(default)]
+    pub args: Value,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct Response {
+    pub id: u64,
+    pub ok: bool,
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    pub data: Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// Settings the Hub sends to the host. The Hub's settings store is the only place they
+/// are kept; the host opens no network port before it receives them.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct HostConfig {
+    pub port: u16,
+    /// Name devices see. Empty = the computer's host name.
+    pub name: String,
+    /// Announce the host over mDNS (`_nexus-vd._tcp`).
+    pub mdns: bool,
+}
+
+impl Default for HostConfig {
+    fn default() -> Self {
+        Self { port: DEFAULT_PORT, name: String::new(), mdns: true }
+    }
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Default)]
+pub struct Status {
+    pub version: String,
+    pub pid: u32,
+    pub started_at: i64,
+    pub configured: bool,
+    pub config: HostConfig,
+    pub listening: bool,
+    pub listen_error: Option<String>,
+    pub host_id: String,
+    pub host_name: String,
+    /// SHA-256 of the host's CA certificate, as space-separated hex pairs (like iOS shows).
+    pub ca_fingerprint: String,
+    /// `https://…` addresses clients can open.
+    pub urls: Vec<String>,
+    pub addresses: Vec<Address>,
+    pub mdns: MdnsState,
+    pub devices: Vec<DeviceInfo>,
+    pub connections: Vec<ConnectionInfo>,
+    pub pairing: Option<PairingInfo>,
+    pub requests: Vec<PairRequestInfo>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Default)]
+pub struct Address {
+    pub interface: String,
+    pub ip: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Default)]
+pub struct MdnsState {
+    pub active: bool,
+    pub host_name: String,
+    pub error: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Default)]
+pub struct DeviceInfo {
+    pub id: String,
+    pub name: String,
+    /// As reported by the device ("iOS", "Android", "Windows", …).
+    pub platform: String,
+    /// "phone" | "tablet" | "desktop" | "headset" | "unknown", as reported.
+    pub form: String,
+    pub paired_at: i64,
+    pub last_seen: i64,
+    pub last_address: String,
+    /// Capabilities the device measured and reported (see [`ClientMsg::Hello`]).
+    pub caps: Value,
+    pub online: bool,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Default)]
+pub struct ConnectionInfo {
+    pub id: u64,
+    /// "hello" (not identified yet) | "pairing" | "authenticated"
+    pub state: String,
+    pub device: Option<String>,
+    pub name: String,
+    pub platform: String,
+    pub address: String,
+    pub since: i64,
+    /// Last round-trip time measured by the host (ping → pong over the WSS link).
+    pub rtt_ms: Option<f64>,
+    /// Smoothed round-trip time.
+    pub rtt_avg_ms: Option<f64>,
+    pub caps: Value,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Default)]
+pub struct PairingInfo {
+    /// The code as typed (10 characters).
+    pub code: String,
+    /// The code grouped for reading, e.g. `ABCDE-FGHJK`.
+    pub display_code: String,
+    pub expires_at: i64,
+    /// Links with the code in the fragment, first = best guess.
+    pub urls: Vec<String>,
+    /// QR code of `urls[0]` as an SVG document.
+    pub qr_svg: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Default)]
+pub struct PairRequestInfo {
+    pub id: String,
+    pub name: String,
+    pub platform: String,
+    pub form: String,
+    pub address: String,
+    /// 6-digit number shown on both screens.
+    pub check: String,
+    pub caps: Value,
+    pub received_at: i64,
+    pub expires_at: i64,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct Check {
+    pub id: String,
+    pub label: String,
+    /// "ok" | "warn" | "missing" | "info"
+    pub state: String,
+    pub detail: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Default)]
+pub struct DisplaysReport {
+    /// Where the data came from ("kscreen-doctor").
+    pub source: String,
+    pub error: Option<String>,
+    pub outputs: Vec<Output>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Default)]
+pub struct Output {
+    pub id: i64,
+    pub name: String,
+    pub enabled: bool,
+    pub connected: bool,
+    pub primary: bool,
+    pub x: i64,
+    pub y: i64,
+    /// Current mode in device pixels.
+    pub width: i64,
+    pub height: i64,
+    pub scale: f64,
+    /// KScreen rotation: 1 none, 2 left, 4 inverted, 8 right.
+    pub rotation: i64,
+    pub refresh: f64,
+    /// "physical" or "virtual" (from the output name KWin gives virtual outputs).
+    pub kind: String,
+    pub modes: Vec<String>,
+}
+
+/// Lines sent on a `subscribe` connection.
+#[derive(Serialize, Deserialize, Debug, Clone)]
+#[serde(tag = "event", rename_all = "snake_case")]
+pub enum Event {
+    /// Something in [`Status`] changed; fetch it again.
+    Changed,
+    /// A device asks to pair and waits for the user.
+    PairRequest(PairRequestInfo),
+}
+
+// ---------- client protocol ----------
+
+#[derive(Serialize, Deserialize, Debug, Clone, Default)]
+pub struct ClientInfo {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub platform: String,
+    #[serde(default)]
+    pub form: String,
+    #[serde(default)]
+    pub ua: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
+#[serde(tag = "t", rename_all = "snake_case")]
+pub enum ClientMsg {
+    /// First message. `caps` are measured by the client (screen, input, decoders…).
+    Hello {
+        proto: u32,
+        #[serde(default)]
+        client: ClientInfo,
+        #[serde(default)]
+        caps: Value,
+    },
+    /// Pair with the one-time code from the Hub.
+    Pair { code: String, name: String },
+    /// Reconnect as a paired device.
+    Auth { device: String, secret: String },
+    Ping { n: u64 },
+    Pong { n: u64 },
+    /// Updated capabilities (battery, orientation…).
+    Caps { caps: Value },
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Default)]
+pub struct HostInfo {
+    pub id: String,
+    pub name: String,
+    pub ca_fingerprint: String,
+}
+
+/// What the host can do for clients right now. All false in Phase 1.
+#[derive(Serialize, Deserialize, Debug, Clone, Default)]
+pub struct Features {
+    pub mirror: bool,
+    pub extend: bool,
+    pub input: bool,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
+#[serde(tag = "t", rename_all = "snake_case")]
+pub enum HostMsg {
+    Hello { proto: u32, host: HostInfo, features: Features },
+    /// The pairing request waits for the user on the computer.
+    PairWait { check: String, expires_at: i64 },
+    Paired { device: String, secret: String, name: String },
+    Welcome { device: String, name: String },
+    Denied { reason: String },
+    Ping { n: u64 },
+    Pong { n: u64 },
+    Revoked {},
+    Error { code: String, message: String },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn client_messages_round_trip() {
+        let m: ClientMsg = serde_json::from_str(r#"{"t":"pair","code":"ABC","name":"iPad"}"#).unwrap();
+        assert!(matches!(m, ClientMsg::Pair { ref code, .. } if code == "ABC"));
+        let h: ClientMsg = serde_json::from_str(r#"{"t":"hello","proto":1}"#).unwrap();
+        assert!(matches!(h, ClientMsg::Hello { proto: 1, .. }));
+        let s = serde_json::to_string(&HostMsg::Revoked {}).unwrap();
+        assert_eq!(s, r#"{"t":"revoked"}"#);
+        let e = serde_json::to_string(&Event::Changed).unwrap();
+        assert_eq!(e, r#"{"event":"changed"}"#);
+    }
+
+    #[test]
+    fn socket_under_runtime_dir() {
+        assert!(socket_path().ends_with("nexus/vd.sock"));
+    }
+}

@@ -19,7 +19,29 @@ pub struct Settings {
     pub search: SearchSettings,
     pub notch: NotchSettings,
     pub drop: DropSettings,
+    pub vd: VdSettings,
     pub disabled_extensions: Vec<String>,
+}
+
+/// NEXUS Virtual Desktop. The `nexus-vd-host` service gets these with `configure`.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(default)]
+pub struct VdSettings {
+    /// Off by default: turning it on starts the service and opens the port on the network.
+    pub enabled: bool,
+    pub port: u16,
+    /// Name devices see; empty = this computer's host name.
+    pub name: String,
+    /// Announce over mDNS (`_nexus-vd._tcp`, `<host>-nexus.local`).
+    pub mdns: bool,
+    /// Bring up the Dashboard when a device asks to pair (a notification is always shown).
+    pub show_on_request: bool,
+}
+
+impl Default for VdSettings {
+    fn default() -> Self {
+        Self { enabled: false, port: nexus_vd::proto::DEFAULT_PORT, name: String::new(), mdns: true, show_on_request: true }
+    }
 }
 
 /// NEXUS Drop: AirDrop + LocalSend file sharing.
@@ -316,7 +338,7 @@ pub struct Startup {
 }
 
 pub const SECTIONS: &[&str] = &[
-    "home", "chat", "palette", "monitor", "actions", "clipboard", "drop", "automation", "extensions", "settings",
+    "home", "chat", "palette", "monitor", "actions", "clipboard", "drop", "vd", "automation", "extensions", "settings",
 ];
 
 pub fn default_widgets() -> Vec<Widget> {
@@ -389,6 +411,7 @@ impl Default for Settings {
             search: SearchSettings::default(),
             notch: NotchSettings::default(),
             drop: DropSettings::default(),
+            vd: VdSettings::default(),
             disabled_extensions: vec![],
         }
     }
@@ -461,6 +484,11 @@ impl Settings {
         if d.airdrop.interface.trim().is_empty() || d.airdrop.interface.contains('/') {
             d.airdrop.interface = "awdl0".into();
         }
+        let v = &mut self.vd;
+        if v.port < 1024 || v.port == self.drop.localsend.port {
+            v.port = nexus_vd::proto::DEFAULT_PORT;
+        }
+        v.name = v.name.trim().chars().filter(|c| !c.is_control()).take(60).collect();
         self
     }
 
@@ -510,12 +538,15 @@ mod tests {
     fn new_section_lands_in_its_place() {
         let db = Db::open_in_memory().unwrap();
         let mut s = Settings::load(&db);
-        s.sidebar.items.retain(|i| i.id != "drop");
+        s.sidebar.items.retain(|i| i.id != "drop" && i.id != "vd");
+        s.vd.port = 53317; // clashes with LocalSend
         let s = s.save(&db).unwrap();
         let ids: Vec<&str> = s.sidebar.items.iter().map(|i| i.id.as_str()).collect();
         assert_eq!(ids, SECTIONS.to_vec());
         assert!(s.drop.enabled && s.drop.receive && !s.drop.airdrop.enabled);
         assert_eq!(s.drop.localsend.port, 53317);
+        assert!(!s.vd.enabled && s.vd.mdns);
+        assert_eq!(s.vd.port, 53318);
     }
 
     #[test]

@@ -2601,7 +2601,7 @@ checksum = "650eef8c711430f1a879fdd01d4745a7deea475becfb90269c06775983bbf086"
 
 [[package]]
 name = "nexus"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "arboard",
  "chrono",
@@ -2615,6 +2615,7 @@ dependencies = [
  "libc",
  "libloading",
  "log",
+ "nexus-vd",
  "rcgen",
  "reqwest",
  "rusqlite",
@@ -2634,6 +2635,14 @@ dependencies = [
  "tokio-rustls",
  "uuid",
  "zbus",
+]
+
+[[package]]
+name = "nexus-vd"
+version = "1.2.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

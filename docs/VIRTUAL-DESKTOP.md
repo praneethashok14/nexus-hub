@@ -1,0 +1,233 @@
+# NEXUS Virtual Desktop: Phase 0 findings and technical plan
+
+NEXUS Virtual Desktop (NVD) is a section of NEXUS Hub. It lets phones, tablets, other
+computers and (later) a Quest headset mirror the desktop, act as extra monitors and
+control the computer. This document records what was found in Phase 0, the decisions
+taken, and what each later phase has to build. It describes what is true today; anything
+not built yet is marked as such.
+
+## 1. What NEXUS Hub already is (inspected)
+
+| Area | What exists | How NVD uses it |
+|---|---|---|
+| App | Tauri 2, Rust backend, Svelte 5 + TypeScript frontend, one process with windows `main` (Dashboard), `search`, `notch` | NVD is a Dashboard section (`vd`), not a window or app |
+| Navigation | `SECTIONS` in `src/lib/state.svelte.ts`, sidebar order/visibility in settings, Ctrl+1…9 | New section "Virtual Desktop", migrated into existing sidebars by `Settings::normalize` |
+| UI conventions | `app.css` cards, `page`/`page-head`/`page-body`, `seg` tabs, `badge`, `empty`, Lucide icons via `Icon`, `app.toast`, `confirmAsk` | All NVD screens use these; no new visual identity |
+| Settings | One JSON document in SQLite (`settings.rs`), `settings-changed` event | `Settings.vd` holds every NVD preference. The host service keeps no settings of its own |
+| Background work | Long-lived services as Tauri managed state (`DropService`), events pushed to the UI | `vd::VdClient` keeps the link to the host service and forwards `vd-changed` |
+| Networking | NEXUS Drop: rustls/hyper/tokio-rustls, self-signed identity, LAN-only checks, firewall hints | Same crates and the same "local network only" rule; same firewall detection pattern |
+| Notifications | `desktop::notify` (freedesktop D-Bus) | "Device wants to pair" notification |
+| Packaging | AUR `nexus-hub`, PKGBUILD builds with cargo + npm | Adds one small binary and a systemd user unit to the same package |
+
+The Hub has no plugin system for Rust code (extensions are manifest-only: commands,
+prompts, Home widgets), so NVD is a built-in module like Drop.
+
+## 2. Architecture
+
+```
+ NEXUS Hub (Dashboard)                       nexus-vd-host (user service, not root)
+ ┌──────────────────────────┐   Unix socket  ┌─────────────────────────────────────┐
+ │ Virtual Desktop section  │◄──────────────►│ control API (SO_PEERCRED, 0600)     │
+ │  Overview Displays       │  JSON lines    │ pairing + trusted devices           │
+ │  Devices Sessions        │                │ TLS identity (local CA + leaf cert) │
+ │  Layouts Streaming Set.  │                │ HTTPS + WSS server ◄── LAN clients  │
+ │ src-tauri/src/vd.rs      │                │ mDNS advert  _nexus-vd._tcp         │
+ │ Settings.vd (SQLite)     │──configure────►│ readiness checks, display list      │
+ └──────────────────────────┘                │ later: capture, encode, input,      │
+                                             │        virtual outputs              │
+                                             └─────────────────────────────────────┘
+                                                   ▲ WSS (TLS)
+                                    ┌──────────────┴──────────────┐
+                                    │ PWA client (served by host) │ phones, tablets, PCs
+                                    │ later: native + Quest client│
+                                    └─────────────────────────────┘
+```
+
+**Why a separate host process.** The spec asks for a service only where system work
+needs it. Here it does:
+
+1. Later phases give the process KWin's restricted Wayland interfaces (screencast,
+   virtual outputs) and portal input access. Granting those to a small binary is a much
+   smaller privilege than granting them to the whole web-view app.
+2. Streaming and encoder crashes must not take the Hub down, and closing the Hub window
+   must not drop a running session.
+3. The network listener lives outside the web-view process.
+
+It runs as the logged-in user (systemd user unit `nexus-vd.service`), never root. It
+starts only when Virtual Desktop is turned on in the Hub and opens no network port until
+the Hub sends its settings. When it is off, nothing runs.
+
+**Local API.** `$XDG_RUNTIME_DIR/nexus/vd.sock`, directory 0700, socket 0600. Every
+connection is checked with `SO_PEERCRED`: only processes of the same user are served.
+JSON lines: `{"id":1,"cmd":"status"}` → `{"id":1,"ok":true,"data":…}`; `subscribe`
+turns a connection into an event stream. Documented in `vd/src/proto.rs`.
+
+**Code layout.**
+
+- `vd/` – crate `nexus-vd`: `proto.rs` (client protocol + local API types, shared with
+  the Hub), and behind the `host` feature the service: `main.rs`, `server.rs`,
+  `control.rs`, `pairing.rs`, `store.rs`, `tls.rs`, `mdns.rs`, `platform.rs`,
+  `displays.rs`.
+- `vd/client/` – the PWA (plain HTML/CSS/ES modules, no build step), embedded into the
+  host binary.
+- `src-tauri/src/vd.rs` – Hub side: starts/stops the service, talks to the socket,
+  Tauri commands, `vd-changed` events.
+- `src/pages/VirtualDesktop.svelte` + `src/pages/vd/*.svelte` – the section.
+
+## 3. Platform research and decisions
+
+### 3.1 Genuine extended displays on KDE Plasma Wayland
+
+X11 tricks (xrandr `--setmonitor`, dummy drivers, `evdi` with X) do not apply to KWin
+Wayland. What KWin offers:
+
+- **KWin virtual outputs through screencasting.** KWin's `zkde_screencast_unstable_v1`
+  protocol has `stream_virtual_output`, and xdg-desktop-portal-kde exposes the same
+  thing as the ScreenCast portal source type `VIRTUAL` (bit 4). Either creates a real
+  KWin output: it appears in Display Configuration, windows can be moved onto it, and
+  its contents arrive as a PipeWire stream. This is what krfb's virtual monitor and
+  KRdp use.
+- **Known limits.** Before Plasma 6.8 the portal's virtual output was fixed at
+  1920×1080 and could not be resized
+  ([KDE bug 512620](https://bugs.kde.org/show_bug.cgi?id=512620),
+  [485850](https://bugs.kde.org/show_bug.cgi?id=485850)); 6.8 added client-negotiated
+  sizes. New virtual outputs have had odd priority/placement
+  ([510755](https://bugs.kde.org/show_bug.cgi?id=510755)). The portal route also asks
+  the user each time unless a restore token is kept.
+- **Alternatives rejected:** VKMS (kernel virtual KMS device) needs root, a kernel module
+  and a KWin restart; EVDI (DisplayLink driver) needs a DKMS module and root. Both are
+  heavier than what KWin already offers.
+
+**Decision (Phase 4):** use the ScreenCast portal with `VIRTUAL` source type first (no
+special KWin permission, user approves once, restore token stored), and the direct
+`zkde_screencast_unstable_v1.stream_virtual_output` route as an option for the service
+(needs a `.desktop` file with `X-KDE-Wayland-Interfaces=zkde_screencast_unstable_v1`
+and an absolute `Exec`, which the package can ship). Resolution changes need Plasma ≥ 6.8;
+on older Plasma the UI will say so instead of pretending. Position/rotation of virtual
+outputs are set through KScreen like any other output. NVD will never call mirroring
+"extension": the Displays view marks every output as physical or virtual from KScreen's
+own data.
+
+### 3.2 Screen capture (Phase 2)
+
+ScreenCast portal (`MONITOR` sources) → PipeWire node → encoder. Works on Plasma 6 and
+also GNOME. The KDE portal remembers permission with `persist_mode=2` restore tokens,
+which NVD stores per session.
+
+### 3.3 Streaming and codecs (Phase 2)
+
+| Client | WebRTC H.264 | WebCodecs `VideoDecoder` | HEVC |
+|---|---|---|---|
+| iOS/iPadOS Safari | yes | 16.4+ | Safari only, WebCodecs |
+| Android Chrome | yes | yes | depends on device |
+| Desktop Chrome/Edge | yes | yes | with hardware support |
+| Firefox | yes | 130+ desktop | no |
+
+(Sources: [caniuse VideoDecoder](https://caniuse.com/mdn-api_videodecoder).)
+
+**Decision:** H.264 is the baseline every client can decode in hardware. Transport:
+**WebRTC** (UDP, congestion control, jitter buffer, works on every target browser).
+Encoding with GStreamer (`pipewiresrc` → `vah264enc`/`vaapih264enc` on AMD/Intel,
+`nvh264enc` on NVIDIA, `x264enc` software fallback) and `webrtcbin`, driven from the
+service. The client sends its measured decoder support in `hello`; the host picks the
+codec per client (HEVC/AV1 only when both sides report support). Statistics come from
+WebRTC `getStats()` on the client and encoder timestamps on the host; nothing is shown
+that wasn't measured. Fallback if WebRTC turns out unreliable on a network: H.264 over
+the existing WSS connection decoded with WebCodecs.
+
+### 3.4 Input (Phase 3)
+
+Wayland does not let ordinary clients inject input. Supported route: the
+**RemoteDesktop portal** (KDE implements it; with portal v2 `ConnectToEIS` gives a
+**libei** connection for pointer, keyboard and touch). The user approves in KDE's own
+dialog; NVD additionally keeps a per-device "may control this computer" switch (off by
+default) and the host refuses input messages from devices without it. Coordinates are
+sent normalised (0–1) relative to the streamed output and mapped by the host to that
+output's logical geometry, so scale and rotation are handled in one place. `uinput`
+is rejected: it needs the `input` group (effectively root-equivalent for input).
+
+### 3.5 PWA client
+
+- Served by the host over HTTPS at `https://<ip>:53318/` (also `https://<host>.local:53318/`
+  where mDNS name resolution works). Installable (manifest + service worker).
+- **TLS trust is the main browser limit.** The host creates its own certificate
+  authority on first start (`~/.local/share/nexus/vd/`). Until a device trusts that
+  CA, the browser shows a warning; after one tap-through the page works, but browsers
+  will not register a service worker, so it can't be installed or used offline. The
+  page offers the CA as `/nexus-ca.crt` and as an iOS profile `/nexus-ca.mobileconfig`
+  with steps. The CA's SHA-256 fingerprint is shown in the Hub and on the pairing page
+  to compare.
+- **iOS home-screen apps have separate storage from Safari.** A device paired in Safari
+  must pair again inside the installed app; the PWA supports typing the pairing code
+  for that, no camera needed.
+- Browsers cannot create native extended displays or see mDNS. The PWA does mirroring
+  and input; extended displays on a browser client are just a stream of a KWin virtual
+  output (that is genuine extension, because the output exists on the host).
+
+### 3.6 Discovery and pairing (Phase 1, built)
+
+1. Hub → Virtual Desktop → Add device. The service creates a one-time code
+   (10 characters, base32, 2 minutes) and the Hub shows a QR code for
+   `https://<ip>:53318/#pair=<code>` plus the typed form.
+2. The phone's camera opens the link. The page shows the computer's name and CA
+   fingerprint, asks for a device name, and sends `pair` over WSS with its measured
+   capabilities.
+3. Both screens show the same 6-digit check number (derived from the code and the
+   request id). The Hub asks "Allow <name> to connect?". Nothing is trusted until the
+   user presses Allow. A notification is shown if the Hub window is hidden.
+4. On Allow the host creates a 256-bit device secret, stores only its SHA-256, and sends
+   the secret to the device, which keeps it in local storage. Later connections send
+   `auth {device, secret}` over TLS.
+5. Revoke deletes the stored hash and closes the connection at once.
+
+Wrong codes are rate-limited per address (5 per minute) and a code dies after 10 wrong
+tries in total. Only private/LAN addresses are accepted. Being on the same Wi-Fi gives
+nothing without an approved pairing.
+
+Discovery: the service announces `_nexus-vd._tcp` over mDNS (for future native
+clients) and the Hub shows the LAN addresses. Browsers can't browse mDNS, so for the PWA
+the QR code or typed address is the discovery step.
+
+### 3.7 VR (Phase 7)
+
+Meta Quest: the Quest Browser supports WebXR, so a WebXR client can render several NVD
+streams on curved quads with controller and hand input, reusing the same protocol
+(`caps.spatial = true`). A native OpenXR client (Android NDK) is the fallback if WebXR
+video texture performance is not enough. The protocol already carries a `form` and
+capability list so the host can treat a headset as a spatial client.
+
+## 4. Client protocol v1
+
+WSS `/ws`, JSON text frames (binary frames reserved for media later).
+
+```
+client → host  hello   {proto:1, client:{name, platform, form, ua}, caps:{...}}
+host → client  hello   {proto:1, host:{id, name, ca_fingerprint}, features:{mirror:false, extend:false, input:false}}
+client → host  pair    {code, name}            → host: pair_wait {check}
+                                                → host: paired {device, secret} | denied {reason}
+client → host  auth    {device, secret}        → host: welcome {device:{id,name}} | denied
+host → client  ping    {n}  → client pong {n}  (round-trip time, measured by the host)
+client → host  caps    {...}                    (updated capabilities, e.g. battery)
+host → client  revoked {}                       then close
+```
+
+`caps` are measured by the client, never assumed: screen size × devicePixelRatio,
+orientation, touch points, pointer type, hover, H.264/HEVC/AV1/VP9 decode support from
+`VideoDecoder.isConfigSupported`, WebRTC availability, fullscreen, wake lock, gamepads,
+measured refresh rate, battery (only where the browser exposes it), network type (only
+where exposed). The Hub labels them "reported by the device".
+
+## 5. Roadmap status
+
+| Phase | Content | Status |
+|---|---|---|
+| 0 | Inspection, research, this plan | done |
+| 1 | Hub section, overview, host service + local API, mDNS, QR pairing, PWA, devices (rename/revoke/disconnect), real RTT, display list, readiness checks | built in 1.2.0 |
+| 2 | Portal capture → GStreamer H.264 → WebRTC, quality presets, real stats, reconnection | not started |
+| 3 | RemoteDesktop portal + libei input, per-device input permission, coordinate mapping | not started |
+| 4 | Virtual outputs (portal `VIRTUAL` / zkde_screencast), arrangement editor | not started |
+| 5 | Several clients and displays, saved layouts, session management | not started |
+| 6 | iOS/Android polish, native clients where browsers fall short | not started |
+| 7 | Quest client (WebXR first, OpenXR fallback) | not started |
+
+The Hub shows unbuilt parts as "not built yet" text, never as working buttons.

@@ -6,3 +6,5 @@ src-tauri/gen/
 aur/src/
 aur/pkg/
 aur/nexus/
+vd/target/
+target-vd/

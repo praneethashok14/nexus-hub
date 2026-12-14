@@ -163,3 +163,18 @@ cd ../aur_create/nexus-hub
 cp ../../nexus-hub-git/aur/PKGBUILD ../../nexus-hub-git/aur/.SRCINFO .
 git add PKGBUILD .SRCINFO && git commit -m "Update to 1.1.0" && git push
 ```
+
+## Releasing 1.2.0 (Virtual Desktop, part 1)
+
+```bash
+cd ~/Documents/"pranee kutti"/nexus-hub-git
+git push origin main
+git tag -a v1.2.0 -m "NEXUS 1.2.0" && git push origin v1.2.0
+cd ../aur_create/nexus-hub
+cp ../../nexus-hub-git/aur/PKGBUILD ../../nexus-hub-git/aur/.SRCINFO .
+git add PKGBUILD .SRCINFO && git commit -m "Update to 1.2.0" && git push
+```
+
+After installing on CachyOS: Virtual Desktop → Turn on, then Add device and scan the QR
+code with your phone. If the phone can't load the page, run `sudo ufw allow 53318/tcp`.
+`journalctl --user -u nexus-vd` shows the service's log.

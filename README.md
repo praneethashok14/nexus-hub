@@ -3,7 +3,7 @@
 # NEXUS
 
 A productivity hub for KDE Plasma on Arch and CachyOS: Nexus Search (Meta+Space),
-the NEXUS Notch (a floating island at the top of the screen), AI chat with six providers and tools, a command palette, a system monitor, quick actions, clipboard history, NEXUS Drop file sharing (LocalSend and AirDrop), automation
+the NEXUS Notch (a floating island at the top of the screen), AI chat with six providers and tools, a command palette, a system monitor, quick actions, clipboard history, NEXUS Drop file sharing (LocalSend and AirDrop), Virtual Desktop (pair phones and tablets, first part), automation
 rules and extensions, in one plain, native-feeling window.
 
 Rust backend (Tauri 2), HTML frontend (Svelte + TypeScript), SQLite storage,
@@ -101,6 +101,16 @@ Every incoming transfer asks you first. Files go to `~/Downloads` (or the folder
 choose) and never replace an existing file. Send from elsewhere too: Alt+Enter on a file
 in Nexus Search, the share button on a Shelf item, Dolphin's right-click
 *Send with NEXUS Drop*, or `nexus --drop FILE...`.
+
+**Virtual Desktop (Ctrl+8):** the start of using your phone, tablet or another computer
+with this one. Turn it on, press *Add device* and scan the QR code with the device's
+camera; then allow the device in NEXUS (both screens show the same number). Paired devices
+connect from the browser, and can install the page as an app once they trust NEXUS's
+certificate (the page shows how). This release covers pairing, device management and live
+connection status. Screen mirroring, controlling the computer from the device, and
+devices as extra displays come next; the plan is in
+[`docs/VIRTUAL-DESKTOP.md`](docs/VIRTUAL-DESKTOP.md). If devices can't connect, allow the
+port: `sudo ufw allow 53318/tcp`.
 
 **Plasma widgets:** install `nexus-widgets` for desktop and panel widgets
 (Nexus Search, Ask AI, System Monitor, Clipboard). They hand everything to NEXUS; Ask AI

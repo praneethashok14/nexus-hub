@@ -16,6 +16,7 @@ pub mod secrets;
 pub mod settings;
 pub mod shelf;
 pub mod sysmon;
+pub mod vd;
 
 use commands::AppState;
 use std::sync::atomic::AtomicBool;
@@ -223,6 +224,8 @@ pub fn run() {
             notch::sync(&handle, &s);
             // NEXUS Drop: LocalSend + AirDrop backends, one service for every window.
             app.manage(drop::DropService::start(handle.clone(), db.clone()));
+            // NEXUS Virtual Desktop: starts the nexus-vd-host service when it's turned on.
+            app.manage(vd::VdService::start(Some(handle.clone()), db.clone()));
             if args.iter().any(|a| a == "--search") {
                 // Give the search page a moment to load before showing it.
                 let h = handle.clone();
@@ -353,9 +356,25 @@ pub fn run() {
             drop::commands::drop_stage,
             drop::commands::drop_reveal,
             drop::commands::drop_describe,
+            vd::commands::vd_status,
+            vd::commands::vd_platform,
+            vd::commands::vd_displays,
+            vd::commands::vd_pair_start,
+            vd::commands::vd_pair_cancel,
+            vd::commands::vd_pair_decide,
+            vd::commands::vd_device_rename,
+            vd::commands::vd_device_revoke,
+            vd::commands::vd_device_disconnect,
+            vd::commands::vd_restart,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running NEXUS");
+        .build(tauri::generate_context!())
+        .expect("error while running NEXUS")
+        .run(|_app, ev| {
+            if let tauri::RunEvent::Exit = ev {
+                // No network port stays open without the Hub there to approve devices.
+                vd::stop_blocking();
+            }
+        });
 }
 
 #[cfg(test)]

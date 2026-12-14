@@ -9,6 +9,7 @@ import {
   Wifi, Package, Keyboard, Undo2, LayoutGrid, Bookmark, Bluetooth, File, FileText, ArrowLeft, CornerDownLeft, SquareTerminal,
   Inbox, Image, Film, SkipBack, SkipForward, Cable, WifiOff, ChevronLeft, ChevronRight, Plug, Wrench, Hammer, BellOff, CircleCheck, Upload,
   Share2, Smartphone, Tablet, Laptop, Server, Radar, ShieldCheck, Ban, MessageSquareText, FolderUp, LoaderCircle, SendHorizontal, CircleX, Router,
+  MonitorSmartphone, QrCode, Unplug, Headset, Layers, Video, Hand,
 } from "@lucide/svelte";
 
 const ICONS: Record<string, any> = {
@@ -22,6 +23,7 @@ const ICONS: Record<string, any> = {
   Wifi, Package, Keyboard, Undo2, LayoutGrid, Bookmark, Bluetooth, File, FileText, ArrowLeft, CornerDownLeft, SquareTerminal,
   Inbox, Image, Film, SkipBack, SkipForward, Cable, WifiOff, ChevronLeft, ChevronRight, Plug, Wrench, Hammer, BellOff, CircleCheck, Upload,
   Share2, Smartphone, Tablet, Laptop, Server, Radar, ShieldCheck, Ban, MessageSquareText, FolderUp, LoaderCircle, SendHorizontal, CircleX, Router,
+  MonitorSmartphone, QrCode, Unplug, Headset, Layers, Video, Hand,
 };
 
 /** Icon names users can pick for their own actions. */

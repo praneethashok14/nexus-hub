@@ -58,6 +58,13 @@ pub fn settings_set(app: AppHandle, st: State<AppState>, settings: Settings) -> 
             tauri::async_runtime::spawn(async move { d.apply_settings().await });
         }
     }
+    if serde_json::to_string(&old.vd).ok() != serde_json::to_string(&saved.vd).ok() {
+        use tauri::Manager;
+        if let Some(v) = app.try_state::<crate::vd::VdSvc>() {
+            let v = v.inner().clone();
+            tauri::async_runtime::spawn(async move { v.apply().await });
+        }
+    }
     let _ = app.emit("settings-changed", &saved);
     Ok(saved)
 }

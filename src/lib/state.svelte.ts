@@ -8,6 +8,7 @@ export const SECTIONS = [
   { id: "actions", label: "Quick Actions", icon: "Zap" },
   { id: "clipboard", label: "Clipboard", icon: "Clipboard" },
   { id: "drop", label: "Drop", icon: "Share2" },
+  { id: "vd", label: "Virtual Desktop", icon: "MonitorSmartphone" },
   { id: "automation", label: "Automation", icon: "Workflow" },
   { id: "extensions", label: "Extensions", icon: "Puzzle" },
   { id: "settings", label: "Settings", icon: "Settings" },

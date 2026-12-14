@@ -17,8 +17,49 @@ export interface Settings {
   search: { engine: string; custom_url: string; files: boolean; settings_pages: boolean };
   notch: NotchSettings;
   drop: DropSettings;
+  vd: VdSettings;
   disabled_extensions: string[];
 }
+export interface VdSettings { enabled: boolean; port: number; name: string; mdns: boolean; show_on_request: boolean }
+// NEXUS Virtual Desktop (types mirror vd/src/proto.rs)
+export interface VdDevice {
+  id: string; name: string; platform: string; form: string; paired_at: number; last_seen: number; last_address: string;
+  caps: VdCaps; online: boolean;
+}
+export interface VdConnection {
+  id: number; state: "hello" | "pairing" | "authenticated"; device: string | null; name: string; platform: string; address: string;
+  since: number; rtt_ms: number | null; rtt_avg_ms: number | null; caps: VdCaps;
+}
+export interface VdPairing { code: string; display_code: string; expires_at: number; urls: string[]; qr_svg: string }
+export interface VdRequest {
+  id: string; name: string; platform: string; form: string; address: string; check: string; caps: VdCaps; received_at: number; expires_at: number;
+}
+export interface VdCodec { webcodecs: boolean | null; smooth: boolean | null; power_efficient: boolean | null }
+/** Measured by the device's browser; any part may be missing. */
+export interface VdCaps {
+  form?: string; browser?: string;
+  screen?: { width: number; height: number; css_width: number; css_height: number; dpr: number; orientation: string | null };
+  input?: { touch_points: number; pointer: string; hover: boolean; gamepad: boolean };
+  video?: { webcodecs: boolean; webrtc: boolean; webrtc_codecs: string[] | null; decode: Record<string, VdCodec> };
+  display?: { refresh_hz: number | null; fullscreen: boolean; wake_lock: boolean; hdr: boolean };
+  spatial?: boolean;
+  battery?: { level: number; charging: boolean } | null;
+  network?: { type: string | null; effective_type: string | null; downlink_mbps: number | null } | null;
+  standalone?: boolean;
+}
+export interface VdStatus {
+  version: string; pid: number; started_at: number; configured: boolean; config: { port: number; name: string; mdns: boolean };
+  listening: boolean; listen_error: string | null; host_id: string; host_name: string; ca_fingerprint: string; urls: string[];
+  addresses: { interface: string; ip: string }[]; mdns: { active: boolean; host_name: string; error: string | null };
+  devices: VdDevice[]; connections: VdConnection[]; pairing: VdPairing | null; requests: VdRequest[];
+}
+export interface VdState { enabled: boolean; running: boolean; error: string | null; status: VdStatus | null }
+export interface VdCheck { id: string; label: string; state: "ok" | "warn" | "missing" | "info"; detail: string }
+export interface VdOutput {
+  id: number; name: string; enabled: boolean; connected: boolean; primary: boolean; x: number; y: number; width: number; height: number;
+  scale: number; rotation: number; refresh: number; kind: "physical" | "virtual"; modes: string[];
+}
+export interface VdDisplays { source: string; error: string | null; outputs: VdOutput[] }
 export interface DropSettings {
   enabled: boolean;
   receive: boolean;
@@ -312,6 +353,17 @@ export const api = {
   dropStage: (paths: string[]) => invoke<void>("drop_stage", { paths }),
   dropReveal: (path: string) => invoke<void>("drop_reveal", { path }),
   dropDescribe: (paths: string[]) => invoke<StagedItem[]>("drop_describe", { paths }),
+
+  vdStatus: () => invoke<VdState>("vd_status"),
+  vdPlatform: () => invoke<VdCheck[]>("vd_platform"),
+  vdDisplays: () => invoke<VdDisplays>("vd_displays"),
+  vdPairStart: () => invoke<VdPairing>("vd_pair_start"),
+  vdPairCancel: () => invoke<void>("vd_pair_cancel"),
+  vdPairDecide: (id: string, accept: boolean) => invoke<void>("vd_pair_decide", { id, accept }),
+  vdDeviceRename: (id: string, name: string) => invoke<void>("vd_device_rename", { id, name }),
+  vdDeviceRevoke: (id: string) => invoke<void>("vd_device_revoke", { id }),
+  vdDeviceDisconnect: (id: string) => invoke<number>("vd_device_disconnect", { id }),
+  vdRestart: () => invoke<void>("vd_restart"),
 
   dataClear: (what: "chats" | "clipboard" | "recent_apps" | "shelf") => invoke<void>("data_clear", { what }),
   dataExport: (path: string) => invoke<void>("data_export", { path }),

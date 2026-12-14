@@ -1,0 +1,20 @@
+# NEXUS Virtual Desktop host service. Started and stopped by NEXUS Hub when
+# Virtual Desktop is turned on or off; it is not enabled at login on its own.
+[Unit]
+Description=NEXUS Virtual Desktop host
+Documentation=https://github.com/praneethashok14/nexus-hub/blob/main/docs/VIRTUAL-DESKTOP.md
+PartOf=graphical-session.target
+After=graphical-session.target pipewire.service
+
+[Service]
+Type=simple
+ExecStart=/usr/lib/nexus/nexus-vd-host
+Restart=on-failure
+RestartSec=3
+# Runs as the logged-in user, never root. Filesystem sandboxing (ProtectHome etc.) is
+# left out on purpose: later phases need the Wayland and PipeWire sockets and portals.
+NoNewPrivileges=yes
+LockPersonality=yes
+RestrictRealtime=yes
+SystemCallArchitectures=native
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK

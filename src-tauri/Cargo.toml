@@ -1,6 +1,6 @@
 [package]
 name = "nexus"
-version = "1.1.0"
+version = "1.2.0"
 description = "A productivity hub for the Linux desktop"
 authors = ["Praneeth"]
 license = "MIT"
@@ -47,6 +47,10 @@ rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }
 sha2 = "0.11"
 socket2 = { version = "0.6", features = ["all"] }
 libc = "0.2"
+
+# NEXUS Virtual Desktop: protocol and local API types shared with the nexus-vd-host service
+# (vd/). Only the types; the service is built from vd/ on its own.
+nexus-vd = { path = "../vd", default-features = false }
 
 # NEXUS Notch: GTK window access (same version Tauri uses) and loading
 # libgtk-layer-shell at run time, so NEXUS still starts without it.

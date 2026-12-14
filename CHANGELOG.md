@@ -1,5 +1,37 @@
 # Changelog
 
+## 1.2.0 (2026-12-14)
+
+**NEXUS Virtual Desktop, part 1: pairing devices.** A new **Virtual Desktop** section
+(Ctrl+8) is the start of using phones, tablets, other computers and later a Quest headset
+with this computer. This release builds the foundation; screen mirroring, remote input and
+extra displays come in the next releases (see `docs/VIRTUAL-DESKTOP.md`).
+
+- Off by default. Turning it on starts `nexus-vd-host`, a small service that runs as you
+  (never root), through the `nexus-vd` systemd user unit or directly. It opens TCP port
+  53318 on the local network only, and stops when you turn Virtual Desktop off or quit NEXUS.
+- **Add device** shows a QR code. Scanning it opens the NEXUS Virtual Desktop web app on the
+  device (no app store; it can be installed as an app once the device trusts the computer).
+  You can also open the address and type the one-time code. Codes last 2 minutes and work once.
+- Every device must be **allowed in NEXUS**, with a 6-digit number shown on both screens to
+  compare. Being on the same Wi-Fi gives nothing. Each device gets its own secret; removing a
+  device cuts it off at once.
+- Encrypted with TLS from NEXUS's own certificate authority. Devices can install it once
+  (iPhone/iPad profile or a .crt file, with steps on the page) and compare its fingerprint
+  with the one in Settings.
+- Devices: name, platform, browser, online state, last seen, address, and what the device
+  measured and reported (screen, refresh rate, touch/pointer, H.264/HEVC/AV1 decoding,
+  battery where the browser shares it). Rename, disconnect, remove.
+- Sessions: live connections with round-trip time measured every 2 seconds. Devices
+  reconnect by themselves.
+- Displays: the current monitor arrangement from KScreen, marked physical or virtual.
+- Overview: what this computer has for the next phases (Wayland, Plasma version, PipeWire,
+  screen-capture and remote-input portals, GPU, GStreamer, firewall).
+- The host announces itself over mDNS as `_nexus-vd._tcp` and `<host>-nexus.local`.
+- The new section takes Ctrl+8, so Automation moves to Ctrl+9 (shortcuts follow the sidebar order).
+- Package: new `/usr/lib/nexus/nexus-vd-host` and `/usr/lib/systemd/user/nexus-vd.service`;
+  optional `libkscreen` and `xdg-desktop-portal-kde`.
+
 ## 1.1.0 (2026-12-13)
 
 **NEXUS Drop**: share files with nearby devices, built into the Dashboard (new **Drop**
