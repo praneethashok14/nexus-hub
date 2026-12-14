@@ -264,13 +264,16 @@ impl VdService {
                 crate::show_main(app);
                 let _ = app.emit_to("main", "cli", json!({ "kind": "section", "value": "vd" }));
             }
+            let extend = r.mode == "extend";
             let body = format!(
-                "{} ({}) wants to see your screen. Open NEXUS → Virtual Desktop to allow or decline.",
+                "{} ({}) wants to {}. Open NEXUS → Virtual Desktop to allow or decline.",
                 r.name,
-                if r.platform.is_empty() { "unknown device" } else { &r.platform }
+                if r.platform.is_empty() { "unknown device" } else { &r.platform },
+                if extend { "be an extra display" } else { "see your screen" }
             );
+            let title = if extend { "Device wants to be an extra display" } else { "Device wants to see your screen" };
             tauri::async_runtime::spawn(async move {
-                let _ = crate::desktop::notify("Device wants to see your screen", &body).await;
+                let _ = crate::desktop::notify(title, &body).await;
             });
         }
         self.emit("vd-changed", Value::Null);
@@ -365,14 +368,57 @@ pub mod commands {
         call("mirror_stop", json!({ "conn": conn }), QUICK).await.map(|_| ())
     }
 
+    /// Quality of one session (`session`), or of the shared mirror.
     #[tauri::command]
-    pub async fn vd_mirror_quality(quality: Value) -> R<()> {
-        call("mirror_quality", json!({ "quality": quality }), QUICK).await.map(|_| ())
+    pub async fn vd_mirror_quality(quality: Value, session: Option<u64>) -> R<()> {
+        call("mirror_quality", json!({ "quality": quality, "session": session }), QUICK).await.map(|_| ())
     }
 
     #[tauri::command]
-    pub async fn vd_mirror_forget_source() -> R<()> {
-        call("mirror_forget_source", Value::Null, QUICK).await.map(|_| ())
+    pub async fn vd_mirror_forget_source(virtual_screen: Option<bool>) -> R<()> {
+        call("mirror_forget_source", json!({ "virtual": virtual_screen.unwrap_or(false) }), QUICK).await.map(|_| ())
+    }
+
+    #[tauri::command]
+    pub async fn vd_session_stop(id: u64) -> R<()> {
+        call("session_stop", json!({ "id": id }), QUICK).await.map(|_| ())
+    }
+
+    /// Where a device's extra display goes (`placement`: {side, relative_to, scale}).
+    #[tauri::command]
+    pub async fn vd_device_placement(id: String, placement: Value) -> R<()> {
+        call("device_placement", json!({ "id": id, "placement": placement }), Duration::from_secs(15)).await.map(|_| ())
+    }
+
+    #[tauri::command]
+    pub async fn vd_display_place(output: String, placement: Value) -> R<()> {
+        call("display_place", json!({ "output": output, "placement": placement }), Duration::from_secs(15)).await.map(|_| ())
+    }
+
+    /// Saves a layout; without `entries`, what runs now.
+    #[tauri::command]
+    pub async fn vd_layout_save(name: String, entries: Option<Value>) -> R<Value> {
+        call("layout_save", json!({ "name": name, "entries": entries }), QUICK).await
+    }
+
+    #[tauri::command]
+    pub async fn vd_layout_apply(id: String) -> R<u64> {
+        call("layout_apply", json!({ "id": id }), Duration::from_secs(20)).await.map(|v| v.as_u64().unwrap_or(0))
+    }
+
+    #[tauri::command]
+    pub async fn vd_layout_stop() -> R<()> {
+        call("layout_stop", Value::Null, Duration::from_secs(20)).await.map(|_| ())
+    }
+
+    #[tauri::command]
+    pub async fn vd_layout_delete(id: String) -> R<()> {
+        call("layout_delete", json!({ "id": id }), QUICK).await.map(|_| ())
+    }
+
+    #[tauri::command]
+    pub async fn vd_layout_rename(id: String, name: String) -> R<()> {
+        call("layout_rename", json!({ "id": id, "name": name }), QUICK).await.map(|_| ())
     }
 
     #[tauri::command]

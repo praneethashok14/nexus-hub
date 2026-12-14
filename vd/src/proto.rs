@@ -16,7 +16,10 @@
 //! `pair_cancel`, `pair_decide {id, accept}`, `device_rename {id, name}`,
 //! `device_revoke {id}`, `device_disconnect {id}`, `device_allow_view {id, allow}`,
 //! `view_decide {id, decision}` ("once" | "always" | "decline"), `mirror_stop {conn?}`,
-//! `mirror_quality {quality}`, `mirror_forget_source`, `encoders` → `Vec<`[`EncoderInfo`]`>`,
+//! `mirror_quality {quality, session?}`, `mirror_forget_source`, `encoders` →
+//! `Vec<`[`EncoderInfo`]`>`, `session_stop {id}`, `display_place {output, placement}`,
+//! `device_placement {id, placement}`, `layout_save {name, entries?}` → [`Layout`],
+//! `layout_apply {id}`, `layout_stop`, `layout_delete {id}`, `layout_rename {id, name}`,
 //! `shutdown`, and `subscribe`, after which the connection only carries [`Event`] lines.
 //!
 //! ## Client protocol (remote devices)
@@ -208,9 +211,10 @@ pub struct Status {
     pub connections: Vec<ConnectionInfo>,
     pub pairing: Option<PairingInfo>,
     pub requests: Vec<PairRequestInfo>,
-    /// The screen being shared, if any.
+    /// Running capture sessions: the shared mirror of a real screen, and one per
+    /// device used as an extra display.
     #[serde(default)]
-    pub mirror: Option<MirrorInfo>,
+    pub sessions: Vec<SessionInfo>,
     /// Why the last mirroring session ended, if it failed.
     #[serde(default)]
     pub mirror_error: Option<String>,
@@ -220,11 +224,68 @@ pub struct Status {
     /// The screen chosen in the system dialog is remembered for next time.
     #[serde(default)]
     pub source_remembered: bool,
+    /// "Virtual screen" was allowed in the system dialog and is remembered.
+    #[serde(default)]
+    pub virtual_remembered: bool,
+    /// Plasma version, when known ("6.8"): resizable virtual displays need 6.8.
+    #[serde(default)]
+    pub plasma: Option<String>,
+    #[serde(default)]
+    pub layouts: Vec<Layout>,
+    /// The layout in use: its devices start by themselves when they connect.
+    #[serde(default)]
+    pub active_layout: Option<String>,
 }
 
-/// The shared screen capture and encoder. Every viewing device gets the same stream.
+/// Where an extra display sits, relative to another output.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(default)]
+pub struct Placement {
+    /// "right" | "left" | "above" | "below"
+    pub side: String,
+    /// KScreen output name, or "" for the primary output.
+    pub relative_to: String,
+    /// KWin scale for the virtual output; 0 = the device's own pixel ratio.
+    pub scale: f64,
+}
+
+impl Default for Placement {
+    fn default() -> Self {
+        Self { side: "right".into(), relative_to: String::new(), scale: 0.0 }
+    }
+}
+
+/// A saved setup: which devices do what.
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
+pub struct Layout {
+    pub id: String,
+    pub name: String,
+    pub entries: Vec<LayoutEntry>,
+    pub created_at: i64,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
+#[serde(default)]
+pub struct LayoutEntry {
+    pub device: String,
+    /// "mirror" | "extend"
+    pub mode: String,
+    pub quality: Quality,
+    /// For "extend".
+    pub placement: Placement,
+}
+
+/// A capture + encoder. The mirror session is shared by every device that shows the
+/// screen; an extend session belongs to one device and its virtual display.
 #[derive(Serialize, Deserialize, Debug, Clone, Default)]
-pub struct MirrorInfo {
+pub struct SessionInfo {
+    pub id: u64,
+    /// "mirror" | "extend"
+    pub kind: String,
+    /// For "extend": the device and the KScreen output KWin created for it.
+    pub device: Option<String>,
+    pub device_name: String,
+    pub output: Option<String>,
     /// "starting" (waiting for the system's screen-sharing dialog) | "running" |
     /// "idle" (no viewers; stops after a short while)
     pub state: String,
@@ -256,6 +317,9 @@ pub struct MirrorInfo {
 pub struct ViewerInfo {
     /// "approval" (waiting for you in the Hub) | "starting" | "streaming"
     pub state: String,
+    /// "mirror" | "extend"
+    pub mode: String,
+    pub session: Option<u64>,
     pub since: i64,
     /// Frames and kbit/s sent to this device over the last second.
     pub sent_fps: f64,
@@ -287,6 +351,9 @@ pub struct ClientStats {
 #[derive(Serialize, Deserialize, Debug, Clone, Default)]
 pub struct ViewRequestInfo {
     pub id: String,
+    /// "mirror" | "extend"
+    #[serde(default)]
+    pub mode: String,
     pub conn: u64,
     pub device: String,
     pub name: String,
@@ -326,6 +393,12 @@ pub struct DeviceInfo {
     /// May view the screen without asking each time.
     #[serde(default)]
     pub allow_view: bool,
+    /// Where this device goes as an extra display.
+    #[serde(default)]
+    pub placement: Placement,
+    /// The KScreen output of its extra display, while it shows one.
+    #[serde(default)]
+    pub display: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Default)]
@@ -457,10 +530,20 @@ pub enum ClientMsg {
     Pong { n: u64 },
     /// Updated capabilities (battery, orientation…).
     Caps { caps: Value },
-    /// Start showing the computer's screen.
+    /// Start showing the computer's screen (`mode` "mirror", the default) or become an
+    /// extra display (`mode` "extend", `width`×`height` device pixels, `scale` = the
+    /// device's pixel ratio).
     MirrorStart {
         #[serde(default)]
         quality: Quality,
+        #[serde(default)]
+        mode: String,
+        #[serde(default)]
+        width: u32,
+        #[serde(default)]
+        height: u32,
+        #[serde(default)]
+        scale: f64,
     },
     MirrorStop {},
     /// Change quality while mirroring.
@@ -482,6 +565,7 @@ pub struct HostInfo {
 #[derive(Serialize, Deserialize, Debug, Clone, Default)]
 pub struct Features {
     pub mirror: bool,
+    /// Can become an extra display.
     pub extend: bool,
     pub input: bool,
 }
@@ -508,6 +592,8 @@ pub enum HostMsg {
     MirrorStats { fps: f64, kbps: f64, encode_ms: f64, bitrate_kbps: u32, dropped: u64 },
     MirrorStopped { reason: String },
     MirrorError { code: String, message: String },
+    /// NEXUS Hub asks the device to start (a layout was applied).
+    Start { mode: String, quality: Quality },
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
@@ -524,6 +610,9 @@ pub struct StreamInfo {
     pub source: String,
     /// "portal" | "test"
     pub source_kind: String,
+    /// "mirror" | "extend"
+    #[serde(default)]
+    pub mode: String,
 }
 
 #[cfg(test)]

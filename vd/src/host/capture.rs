@@ -255,47 +255,50 @@ impl PortalSource {
 
 pub enum Source {
     Portal(PortalSource),
-    Test,
+    /// GStreamer's test pattern at this size (development only).
+    Test((u32, u32)),
 }
 
 impl Source {
     pub fn label(&self) -> String {
         match self {
             Source::Portal(p) => p.label.clone(),
-            Source::Test => "Test pattern (NEXUS_VD_TEST_SOURCE is set)".into(),
+            Source::Test(_) => "Test pattern (NEXUS_VD_TEST_SOURCE is set)".into(),
         }
     }
 
     pub fn kind(&self) -> &'static str {
         match self {
             Source::Portal(_) => "portal",
-            Source::Test => "test",
+            Source::Test(_) => "test",
         }
     }
 
     pub fn size(&self) -> (u32, u32) {
         match self {
             Source::Portal(p) => p.size.unwrap_or((1920, 1080)),
-            Source::Test => (1920, 1080),
+            Source::Test(s) => *s,
         }
     }
 }
 
-fn token_path(data_dir: &Path) -> std::path::PathBuf {
-    data_dir.join("screencast.token")
+fn token_path(data_dir: &Path, virt: bool) -> std::path::PathBuf {
+    data_dir.join(if virt { "screencast-virtual.token" } else { "screencast.token" })
 }
 
-pub fn has_token(data_dir: &Path) -> bool {
-    token_path(data_dir).exists()
+pub fn has_token(data_dir: &Path, virt: bool) -> bool {
+    token_path(data_dir, virt).exists()
 }
 
-pub fn forget_token(data_dir: &Path) {
-    let _ = std::fs::remove_file(token_path(data_dir));
+pub fn forget_token(data_dir: &Path, virt: bool) {
+    let _ = std::fs::remove_file(token_path(data_dir, virt));
 }
 
-/// Asks the ScreenCast portal for a screen. The first time this shows the system's
-/// screen-sharing dialog on the computer; with a saved token it doesn't.
-pub async fn open_portal(data_dir: &Path) -> Result<PortalSource, String> {
+/// Asks the ScreenCast portal for a screen (`virt` = false) or a new virtual screen
+/// (`virt` = true: KWin creates an output that exists while the stream runs). The
+/// first time this shows the system's screen-sharing dialog on the computer; with a
+/// saved token it doesn't.
+pub async fn open_portal(data_dir: &Path, virt: bool) -> Result<PortalSource, String> {
     use ashpd::desktop::screencast::{CursorMode, Screencast, SelectSourcesOptions, SourceType};
     use ashpd::desktop::PersistMode;
 
@@ -309,12 +312,17 @@ pub async fn open_portal(data_dir: &Path) -> Result<PortalSource, String> {
     }
     let proxy = Screencast::with_connection(conn).await.map_err(portal_error)?;
     let types = proxy.available_source_types().await.map_err(portal_error)?;
-    if !types.contains(SourceType::MONITOR) {
-        return Err("The screen-sharing portal on this computer can't share screens.".into());
+    let want = if virt { SourceType::VIRTUAL } else { SourceType::MONITOR };
+    if !types.contains(want) {
+        return Err(if virt {
+            "The screen-sharing portal on this computer can't create virtual screens. It needs xdg-desktop-portal-kde from Plasma 6.".into()
+        } else {
+            "The screen-sharing portal on this computer can't share screens.".into()
+        });
     }
     let cursors = proxy.available_cursor_modes().await.unwrap_or(CursorMode::empty());
     let cursor = if cursors.contains(CursorMode::EMBEDDED) { CursorMode::EMBEDDED } else { CursorMode::HIDDEN };
-    let token = std::fs::read_to_string(token_path(data_dir)).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    let token = std::fs::read_to_string(token_path(data_dir, virt)).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
 
     let session = proxy.create_session(Default::default()).await.map_err(portal_error)?;
     proxy
@@ -322,7 +330,7 @@ pub async fn open_portal(data_dir: &Path) -> Result<PortalSource, String> {
             &session,
             SelectSourcesOptions::default()
                 .set_cursor_mode(cursor)
-                .set_sources(SourceType::MONITOR)
+                .set_sources(want)
                 .set_multiple(false)
                 .set_restore_token(token.as_deref())
                 .set_persist_mode(PersistMode::ExplicitlyRevoked),
@@ -333,7 +341,7 @@ pub async fn open_portal(data_dir: &Path) -> Result<PortalSource, String> {
         .map_err(portal_error)?;
     let streams = proxy.start(&session, None, Default::default()).await.map_err(portal_error)?.response().map_err(portal_error)?;
     if let Some(t) = streams.restore_token() {
-        if let Err(e) = super::store::write_private(&token_path(data_dir), t.as_bytes()) {
+        if let Err(e) = super::store::write_private(&token_path(data_dir, virt), t.as_bytes()) {
             log::warn!("couldn't save the screen-sharing token: {e}");
         }
     }
@@ -343,9 +351,10 @@ pub async fn open_portal(data_dir: &Path) -> Result<PortalSource, String> {
     };
     let fd = proxy.open_pipe_wire_remote(&session, Default::default()).await.map_err(portal_error)?;
     let size = stream.size().filter(|(w, h)| *w > 0 && *h > 0).map(|(w, h)| (w as u32, h as u32));
+    let what = if virt { "Virtual screen" } else { "Screen" };
     let label = match size {
-        Some((w, h)) => format!("Screen {w}×{h}"),
-        None => "Screen".to_string(),
+        Some((w, h)) => format!("{what} {w}×{h}"),
+        None => what.to_string(),
     };
     log::info!("portal stream: node {} serial {:?} size {:?}", stream.pipe_wire_node_id(), stream.pipewire_serial(), size);
     Ok(PortalSource { node: stream.pipe_wire_node_id(), serial: stream.pipewire_serial(), size, label, fd, proxy, session })
@@ -395,7 +404,9 @@ pub fn raw_caps(w: u32, h: u32, hardware: bool) -> gst::Caps {
         .build()
 }
 
-pub fn build(source: &Source, enc: &EncoderInfo, size: (u32, u32), t: Target) -> Result<Pipeline, String> {
+/// `ask_size`: for a virtual screen on Plasma 6.8+, the size to negotiate with KWin
+/// (KWin resizes the virtual output to it).
+pub fn build(source: &Source, enc: &EncoderInfo, size: (u32, u32), t: Target, ask_size: Option<(u32, u32)>) -> Result<Pipeline, String> {
     init()?;
     let pipeline = gst::Pipeline::with_name("nexus-vd-mirror");
     let src = match source {
@@ -417,7 +428,7 @@ pub fn build(source: &Source, enc: &EncoderInfo, size: (u32, u32), t: Target) ->
             set(&s, "always-copy", "true");
             s
         }
-        Source::Test => {
+        Source::Test(_) => {
             let s = make("videotestsrc")?;
             set(&s, "is-live", "true");
             set(&s, "pattern", "smpte");
@@ -426,9 +437,14 @@ pub fn build(source: &Source, enc: &EncoderInfo, size: (u32, u32), t: Target) ->
         }
     };
     let mut chain: Vec<gst::Element> = vec![src];
-    if matches!(source, Source::Test) {
+    if let (Some((w, h)), Source::Portal(_)) = (ask_size, source) {
         let caps = make("capsfilter")?;
-        caps.set_property("caps", gst::Caps::builder("video/x-raw").field("width", 1920).field("height", 1080).field("framerate", gst::Fraction::new(60, 1)).build());
+        caps.set_property("caps", gst::Caps::builder("video/x-raw").field("width", w as i32).field("height", h as i32).build());
+        chain.push(caps);
+    }
+    if let Source::Test((w, h)) = source {
+        let caps = make("capsfilter")?;
+        caps.set_property("caps", gst::Caps::builder("video/x-raw").field("width", *w as i32).field("height", *h as i32).field("framerate", gst::Fraction::new(60, 1)).build());
         chain.push(caps);
         if let Ok(o) = make("timeoverlay") {
             set(&o, "font-desc", "Sans 48");

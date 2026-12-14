@@ -1,7 +1,7 @@
 //! HTTPS + WSS server for remote devices: serves the PWA, the CA certificate, and the
 //! client protocol on `/ws`. Only local-network addresses are accepted.
 
-use super::mirror::{Join, Video, VIEWER_QUEUE};
+use super::mirror::{Join, Kind, Video, VIEWER_QUEUE};
 use super::{clean_name, now_ms, pairing, Conn, Host, Out};
 use crate::proto::{ClientMsg, ConnectionInfo, Features, HostMsg, PROTO_VERSION};
 use futures_util::{SinkExt, StreamExt};
@@ -235,7 +235,7 @@ where
     host.changed();
     log::info!("device connected from {ip} (connection {id})");
     let (mut sink, mut stream) = ws.split();
-    let hello = HostMsg::Hello { proto: PROTO_VERSION, host: host.host_info(), features: Features { mirror: true, ..Default::default() } };
+    let hello = HostMsg::Hello { proto: PROTO_VERSION, host: host.host_info(), features: Features { mirror: true, extend: true, ..Default::default() } };
     let (vtx, mut vrx) = mpsc::channel::<Video>(VIEWER_QUEUE);
     if sink.send(text(&hello)).await.is_err() {
         finish(&host, id);
@@ -356,7 +356,12 @@ where
                             c.info.name = name.clone();
                         }
                         log::info!("{name} ({ip}) signed in");
-                        let _ = tx.send(Out::Msg(HostMsg::Welcome { device, name }));
+                        let _ = tx.send(Out::Msg(HostMsg::Welcome { device: device.clone(), name }));
+                        // In the active layout: start as it says.
+                        let entry = host.layouts.lock().unwrap().active_entry(&device);
+                        if let Some(e) = entry {
+                            let _ = tx.send(Out::Msg(HostMsg::Start { mode: e.mode, quality: e.quality }));
+                        }
                         host.changed();
                     }
                     ClientMsg::Ping { n } => { let _ = tx.send(Out::Msg(HostMsg::Pong { n })); }
@@ -373,7 +378,7 @@ where
                             host.changed();
                         }
                     }
-                    ClientMsg::MirrorStart { quality } => {
+                    ClientMsg::MirrorStart { quality, mode, width, height, scale } => {
                         let (state, device, name, platform) = host.conns.lock().unwrap().get(&id)
                             .map(|c| (c.info.state.clone(), c.info.device.clone().unwrap_or_default(), c.info.name.clone(), c.info.platform.clone()))
                             .unwrap_or_default();
@@ -381,18 +386,28 @@ where
                             let _ = tx.send(Out::Msg(HostMsg::MirrorError { code: "not_signed_in".into(), message: "Sign in first.".into() }));
                             continue;
                         }
+                        let kind = if mode == "extend" {
+                            if width < 320 || height < 240 || width > 7680 || height > 4320 {
+                                let _ = tx.send(Out::Msg(HostMsg::MirrorError { code: "bad_size".into(), message: format!("A {width}×{height} display isn't supported.") }));
+                                continue;
+                            }
+                            let scale = if scale.is_finite() { scale.clamp(1.0, 4.0) } else { 1.0 };
+                            Kind::Extend { device: device.clone(), name: name.clone(), size: (width, height), scale }
+                        } else {
+                            Kind::Mirror
+                        };
                         let always = host.store.lock().unwrap().get(&device).is_some_and(|d| d.allow_view);
                         host.mirror.request(&host, Join {
                             conn: id, device, name, platform, address: ip.to_string(),
-                            tx: tx.clone(), video: vtx.clone(), quality,
+                            tx: tx.clone(), video: vtx.clone(), quality, kind,
                         }, always);
                     }
                     ClientMsg::MirrorStop {} => {
                         if host.mirror.stop_viewer(id, Some("Stopped.")) { host.changed(); }
                     }
                     ClientMsg::MirrorQuality { quality } => {
-                        if host.mirror.viewer_info(id).is_some_and(|v| v.state != "approval") {
-                            host.mirror.set_quality(quality);
+                        if let Some(sid) = host.mirror.session_of(id) {
+                            host.mirror.set_quality(sid, quality);
                             host.changed();
                         }
                     }

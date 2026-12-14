@@ -236,4 +236,4 @@ Tools that share local data (file names, clipboard, command output) are off by d
 3. Home, System Monitor, Quick Actions, Command Palette, Clipboard.
 4. Automation, Extensions, packaging (PKGBUILD, CI, AUR-SUBMIT.md), tests.
 5. 0.2.0: NEXUS Notch with Shelf, AI tools.
-6. 1.1.0: NEXUS Drop. 1.2.0: Virtual Desktop part 1 (pairing, devices, status). 1.3.0: Virtual Desktop part 2 (screen mirroring).
+6. 1.1.0: NEXUS Drop. 1.2.0: Virtual Desktop part 1 (pairing, devices, status). 1.3.0: Virtual Desktop part 2 (screen mirroring). 1.4.0: extra displays (KWin virtual outputs), layouts.

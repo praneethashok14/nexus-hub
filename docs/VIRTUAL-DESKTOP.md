@@ -171,6 +171,42 @@ the existing WSS connection decoded with WebCodecs.
 - Test hook: `NEXUS_VD_TEST_SOURCE=1` streams GStreamer's test pattern instead of the
   screen; every place that shows the source says so.
 
+#### 3.3.2 Extra displays and layouts (1.4.0, Phases 4 and 5)
+
+- Sessions: the host now runs any number of capture sessions. One **mirror** session (a real
+  screen) is shared by every device that shows the screen; each device used as an **extra
+  display** has its own **extend** session, with its own virtual output, pipeline and
+  encoder. Status lists them in `sessions`.
+- Virtual outputs: `mirror_start {mode: "extend", width, height, scale}` (device pixels and
+  devicePixelRatio, measured by the page) opens the ScreenCast portal with source type
+  `VIRTUAL`. xdg-desktop-portal-kde asks KWin for a virtual output named
+  `Virtual-virtual-xdp-kde-io.github.praneethashok14.nexus[-n]`, which becomes a real
+  screen: windows can be moved onto it and it shows in KScreen. When the session ends the
+  portal closes and KWin removes the output. The virtual choice has its own restore token
+  (`screencast-virtual.token`); portal starts are serialized because each start replaces it.
+- Size: Plasma 6.8+ (KWin commit 452707eb) sizes the virtual output from the stream's
+  format, so the host puts a capsfilter with the device's size right after `pipewiresrc`.
+  Before 6.8 KWin fixes it at 1920×1080; NEXUS streams that and the device letterboxes it,
+  and the automatic scale stays 100%. The version comes from `kwin_wayland --version`
+  (then `plasmashell --version`).
+- Placement: the new output is found by diffing `kscreen-doctor -j` before and after the
+  portal starts, then placed with one `kscreen-doctor output.X.scale.S output.A.position.x,y …`
+  call (every output's position shifted so the arrangement starts at 0,0). Each device
+  stores `placement {side right|left|above|below, relative_to output or "" = primary, scale
+  0 = device's pixel ratio}`; the Hub's Displays tab (click a NEXUS display) and Devices tab
+  change it and move a showing display at once. Real monitors are never moved except to
+  keep the arrangement at 0,0.
+- Layouts (`layouts.json`): `{id, name, entries [{device, mode, quality, placement}]}` and
+  one active layout. Applying stops devices outside it, sends `start {mode, quality}` to
+  connected devices in it, and stores their placements; a device in the active layout gets
+  `start` right after it signs in, so it starts by itself. "Save what runs now" builds a
+  layout from the running sessions.
+- Approval: the same Allow / Always allow / Decline, with the request saying whether the
+  device wants to view or to be an extra display.
+- Tested in the cloud only, with the test source and a fake `kscreen-doctor` (it logs the
+  arguments and applies them to a JSON file): sizes, placement maths, several sessions at
+  once, layouts. Not yet tested against a real KWin virtual output.
+
 ### 3.4 Input (Phase 3)
 
 Wayland does not let ordinary clients inject input. Supported route: the
@@ -261,8 +297,8 @@ where exposed). The Hub labels them "reported by the device".
 | 1 | Hub section, overview, host service + local API, mDNS, QR pairing, PWA, devices (rename/revoke/disconnect), real RTT, display list, readiness checks | built in 1.2.0 |
 | 2 | Portal capture → GStreamer H.264 → WSS + WebCodecs, quality presets, adaptive bitrate, real stats, reconnection, viewing approval | built in 1.3.0 |
 | 3 | RemoteDesktop portal + libei input, per-device input permission, coordinate mapping | not started |
-| 4 | Virtual outputs (portal `VIRTUAL` / zkde_screencast), arrangement editor | not started |
-| 5 | Several clients and displays, saved layouts, session management | not started |
+| 4 | Virtual outputs (portal `VIRTUAL`), placement through KScreen, arrangement editor | built in 1.4.0 |
+| 5 | Several clients and displays, saved layouts, session management | built in 1.4.0 |
 | 6 | iOS/Android polish, native clients where browsers fall short | not started |
 | 7 | Quest client (WebXR first, OpenXR fallback) | not started |
 

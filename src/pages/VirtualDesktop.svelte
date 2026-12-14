@@ -4,7 +4,7 @@
   // (vd/, src-tauri/src/vd.rs); this page shows only what the service reports.
   import { listen } from "@tauri-apps/api/event";
   import { app } from "../lib/state.svelte";
-  import { api, errText, type VdCaps, type VdCheck, type VdDevice, type VdDisplays, type VdOutput, type VdRequest, type VdState, type VdViewRequest, type VdEncoder, type VdQuality } from "../lib/api";
+  import { api, errText, type VdCaps, type VdCheck, type VdDevice, type VdDisplays, type VdOutput, type VdRequest, type VdState, type VdViewRequest, type VdEncoder, type VdQuality, type VdSession, type VdPlacement, type VdLayout, type VdLayoutEntry } from "../lib/api";
   import { ago, duration } from "../lib/format";
   import { confirmAsk } from "../lib/dialogs";
   import Icon from "../components/Icon.svelte";
@@ -51,8 +51,13 @@
   const conns = $derived(st?.connections ?? []);
   const online = $derived(devices.filter((d) => d.online).length);
   const viewRequests = $derived(st?.view_requests ?? []);
-  const mirror = $derived(st?.mirror ?? null);
-  const viewers = $derived(conns.filter((c) => c.mirror && c.mirror.state !== "approval"));
+  const sessions = $derived(st?.sessions ?? []);
+  const mirror = $derived(sessions.find((s) => s.kind === "mirror") ?? null);
+  const extendSessions = $derived(sessions.filter((s) => s.kind === "extend"));
+  const viewersOf = (id: number) => conns.filter((c) => c.mirror && c.mirror.state !== "approval" && c.mirror.session === id);
+  const layouts = $derived(st?.layouts ?? []);
+  const activeLayout = $derived(layouts.find((l) => l.id === st?.active_layout) ?? null);
+  const plasmaOld = $derived(!!st?.plasma && Number(st.plasma.split(".")[0]) === 6 && Number(st.plasma.split(".")[1]) < 8);
 
   let loadTimer: ReturnType<typeof setTimeout> | null = null;
   async function load() {
@@ -152,11 +157,97 @@
   async function stopMirror(conn?: number) {
     await app.attempt(() => api.vdMirrorStop(conn), conn == null ? "Screen sharing stopped" : undefined);
   }
-  async function mirrorQuality(preset: string) {
-    await app.attempt(() => api.vdMirrorQuality({ preset } as VdQuality));
+  async function stopSession(s: VdSession) {
+    await app.attempt(() => api.vdSessionStop(s.id), s.kind === "extend" ? `${s.device_name}'s extra display removed` : "Screen sharing stopped");
   }
-  async function forgetSource() {
-    await app.attempt(() => api.vdMirrorForgetSource(), "The next session asks which screen to share");
+  async function sessionQuality(s: VdSession, preset: string) {
+    await app.attempt(() => api.vdMirrorQuality({ preset } as VdQuality, s.id));
+  }
+  async function forgetSource(virtualScreen = false) {
+    await app.attempt(() => api.vdMirrorForgetSource(virtualScreen), virtualScreen ? "The next extra display asks again" : "The next session asks which screen to share");
+  }
+
+  // ---------- extra displays ----------
+  const SIDES = [
+    { id: "right", label: "Right of" },
+    { id: "left", label: "Left of" },
+    { id: "above", label: "Above" },
+    { id: "below", label: "Below" },
+  ] as const;
+  const SCALES = [0, 1, 1.25, 1.5, 1.75, 2, 2.5, 3];
+  const scaleName = (v: number) => (v ? `${Math.round(v * 100)}%` : "Automatic (device's own)");
+  let selOutput = $state<string | null>(null);
+  let placing = $state(false);
+  const deviceById = (id: string | null) => devices.find((d) => d.id === id) ?? null;
+  const sessionOfOutput = (name: string) => extendSessions.find((s) => s.output === name) ?? null;
+  const sel = $derived(selOutput ? sessionOfOutput(selOutput) : null);
+  const selDev = $derived(sel ? deviceById(sel.device) : null);
+  async function setPlacement(deviceId: string, change: Partial<VdPlacement>) {
+    const d = deviceById(deviceId);
+    if (!d) return;
+    const p = { ...d.placement, ...change } as VdPlacement;
+    placing = true;
+    await app.attempt(() => api.vdDevicePlacement(deviceId, p));
+    placing = false;
+    await load();
+    loadDisplays();
+  }
+  // re-read the arrangement when an extra display comes or goes
+  let outputsKey = "";
+  $effect(() => {
+    const k = extendSessions.map((s) => s.output ?? "").join("|");
+    if (k !== outputsKey) {
+      outputsKey = k;
+      if (active && vs?.running) setTimeout(loadDisplays, 600);
+    }
+  });
+
+  // ---------- layouts ----------
+  let layoutName = $state("");
+  let building = $state(false);
+  let draft = $state<Record<string, { mode: "" | "mirror" | "extend"; preset: string }>>({});
+  let renamingLayout = $state<string | null>(null);
+  let layoutRenameText = $state("");
+  function startBuild() {
+    building = true;
+    layoutName = "";
+    draft = Object.fromEntries(devices.map((d) => [d.id, { mode: "", preset: "" }]));
+  }
+  async function saveLayout(fromRunning: boolean) {
+    let entries: VdLayoutEntry[] | undefined;
+    if (!fromRunning) {
+      entries = devices
+        .filter((d) => draft[d.id]?.mode)
+        .map((d) => ({ device: d.id, mode: draft[d.id].mode as "mirror" | "extend", quality: { preset: draft[d.id].preset }, placement: d.placement }));
+    }
+    const name = layoutName.trim() || (fromRunning ? `Layout ${layouts.length + 1}` : "");
+    const l = await app.attempt(() => api.vdLayoutSave(name, entries), "Layout saved");
+    if (l) {
+      building = false;
+      layoutName = "";
+    }
+  }
+  async function applyLayout(l: VdLayout) {
+    const n = await app.attempt(() => api.vdLayoutApply(l.id));
+    if (n != null) app.toast(n === l.entries.length ? `${l.name} applied` : `${l.name} applied: ${n} of ${l.entries.length} devices online, the rest start when they connect`);
+  }
+  async function stopLayout() {
+    await app.attempt(() => api.vdLayoutStop(), "Layout stopped");
+  }
+  async function deleteLayout(l: VdLayout) {
+    if (!(await confirmAsk(`Delete the layout ${l.name}?`, "Delete"))) return;
+    await app.attempt(() => api.vdLayoutDelete(l.id), "Layout deleted");
+  }
+  async function saveLayoutRename() {
+    if (!renamingLayout) return;
+    const id = renamingLayout;
+    renamingLayout = null;
+    await app.attempt(() => api.vdLayoutRename(id, layoutRenameText));
+  }
+  function entryLine(e: VdLayoutEntry) {
+    const d = deviceById(e.device);
+    const what = e.mode === "extend" ? `extra display, ${SIDES.find((x) => x.id === e.placement.side)?.label.toLowerCase() ?? "right of"} ${e.placement.relative_to || "the main screen"}` : "shows the screen";
+    return `${d?.name ?? "Removed device"}: ${what}${e.quality.preset ? ` · ${presetName(e.quality.preset)}` : ""}`;
   }
   async function loadEncoders(fresh = false) {
     if (!vs?.running) return;
@@ -270,7 +361,7 @@
         <Icon name="MonitorSmartphone" size={40} />
         <div class="big">Use your phone, tablet or another computer with this one</div>
         <p>Pair devices on your network with a QR code. Paired devices connect from their web browser, no app store needed,
-          and can show this computer's screen. Using this computer from the device, and extra displays, arrive step by step in the next NEXUS updates.</p>
+          and can show this computer's screen or become an extra display next to your monitors. Using this computer from the device arrives in a later NEXUS update.</p>
         <p class="small">Turning it on starts a small background service and opens port {vds.port} on your local network.
           Only devices you approve here can connect.</p>
         <button class="primary" onclick={turnOn} disabled={starting}><Icon name="Power" size={16} /> {starting ? "Starting…" : "Turn on Virtual Desktop"}</button>
@@ -307,9 +398,11 @@
           <div class="row">
             <div class="dev-icon big"><Icon name="Monitor" size={26} /></div>
             <div class="grow col tight">
-              <strong class="ellipsis">{r.name} wants to see your screen</strong>
+              <strong class="ellipsis">{r.mode === "extend" ? `${r.name} wants to be an extra display` : `${r.name} wants to see your screen`}</strong>
               <span class="muted small ellipsis">{r.platform || "Unknown platform"} · {r.address} · answer within {secondsLeft(r.expires_at)} s</span>
-              <span class="small muted">{st.source_remembered ? "It sees the screen you chose last time." : "The first time, KDE asks you which screen to share."}</span>
+              <span class="small muted">{r.mode === "extend"
+                ? (st.virtual_remembered ? "KWin adds a new display for it; windows can be moved onto it." : "KWin adds a new display for it. The first time, choose \"Share virtual screen\" in KDE's dialog.")
+                : (st.source_remembered ? "It sees the screen you chose last time." : "The first time, KDE asks you which screen to share.")}</span>
             </div>
             <button onclick={() => viewDecide(r, "decline")}><Icon name="X" size={16} /> Decline</button>
             <button onclick={() => viewDecide(r, "always")} title="Don't ask again for this device">Always allow</button>
@@ -318,14 +411,18 @@
         </div>
       {/each}
 
-      {#if mirror && tab !== "sessions"}
+      {#if sessions.length && tab !== "sessions"}
         <div class="card mirror-strip">
           <div class="row">
             <Icon name="Video" size={18} class="ok-text" />
-            <span class="grow small">{mirror.state === "starting" ? "Starting screen sharing…" : mirror.viewers ? `Sharing your screen with ${mirror.viewers} device${mirror.viewers === 1 ? "" : "s"}` : "Screen capture idle, stops in a moment"}
-              {#if mirror.source_kind === "test"} · <b class="warn-text">test pattern, not your screen</b>{/if}</span>
+            <span class="grow small">{[
+                mirror ? (mirror.state === "starting" ? "Starting screen sharing…" : mirror.viewers ? `Sharing your screen with ${mirror.viewers} device${mirror.viewers === 1 ? "" : "s"}` : "Screen capture idle, stops in a moment") : null,
+                extendSessions.length ? `${extendSessions.length} extra display${extendSessions.length === 1 ? "" : "s"} (${extendSessions.map((x) => x.device_name).join(", ")})` : null,
+              ].filter(Boolean).join(" · ")}
+              {#if activeLayout} · layout <b>{activeLayout.name}</b>{/if}
+              {#if sessions.some((x) => x.source_kind === "test")} · <b class="warn-text">test pattern, not your screen</b>{/if}</span>
             <button class="small" onclick={() => (tab = "sessions")}>Details</button>
-            <button class="small danger" onclick={() => stopMirror()}><Icon name="Square" size={14} /> Stop sharing</button>
+            <button class="small danger" onclick={() => stopMirror()}><Icon name="Square" size={14} /> Stop all</button>
           </div>
         </div>
       {/if}
@@ -387,8 +484,10 @@
                 <li><Icon name="CircleCheck" size={15} class="ok-text" /> Pairing with QR code or typed code, approval here, encrypted connection, removing devices</li>
                 <li><Icon name="CircleCheck" size={15} class="ok-text" /> Live connection status and measured round-trip time</li>
                 <li><Icon name="CircleCheck" size={15} class="ok-text" /> Screen mirroring to the device's browser, with quality presets, adaptive bitrate and live statistics (press Show screen on the device)</li>
-                <li><Icon name="Clock" size={15} /> Using this computer from the device (touch, mouse, keyboard): after that</li>
-                <li><Icon name="Clock" size={15} /> Devices as real extra displays, saved layouts, Quest headset: later</li>
+                <li><Icon name="CircleCheck" size={15} class="ok-text" /> Devices as real extra displays (KWin virtual outputs), placed next to your monitors (press Use as extra display on the device)</li>
+                <li><Icon name="CircleCheck" size={15} class="ok-text" /> Several devices at once, saved layouts that start by themselves when their devices connect</li>
+                <li><Icon name="Clock" size={15} /> Using this computer from the device (touch, mouse, keyboard): not built yet</li>
+                <li><Icon name="Clock" size={15} /> Native iPhone, iPad and Android apps, Quest headset: not built yet</li>
               </ul>
             </div>
           </div>
@@ -417,15 +516,41 @@
           {:else}
             <div class="arrange" style={`aspect-ratio: ${box.w} / ${box.h}`}>
               {#each shown as o (o.id)}
-                <div class="screen" class:virtual={o.kind === "virtual"} style={rectStyle(o)} title={`${o.name} at ${o.x},${o.y}`}>
-                  <b>{o.name}</b>
-                  <span class="small">{o.width}×{o.height}{o.refresh ? ` · ${Math.round(o.refresh)} Hz` : ""}</span>
-                  {#if o.primary}<span class="small">Primary</span>{/if}
-                </div>
+                {@const xs = sessionOfOutput(o.name)}
+                {#if xs}
+                  <button class="screen virtual mine" class:sel={selOutput === o.name} style={rectStyle(o)} title={`${xs.device_name}: ${o.name} at ${o.x},${o.y}. Click to move it.`} onclick={() => (selOutput = selOutput === o.name ? null : o.name)}>
+                    <b class="ellipsis">{xs.device_name}</b>
+                    <span class="small">{o.width}×{o.height} · {Math.round(o.scale * 100)}%</span>
+                  </button>
+                {:else}
+                  <div class="screen" class:virtual={o.kind === "virtual"} style={rectStyle(o)} title={`${o.name} at ${o.x},${o.y}`}>
+                    <b>{o.name}</b>
+                    <span class="small">{o.width}×{o.height}{o.refresh ? ` · ${Math.round(o.refresh)} Hz` : ""}</span>
+                    {#if o.primary}<span class="small">Primary</span>{/if}
+                  </div>
+                {/if}
               {/each}
             </div>
           {/if}
-          <p class="muted small">From KScreen ({displays?.source || "kscreen-doctor"}), as KWin sees it. This view is read-only for now: change the arrangement in System Settings → Display Configuration. Adding virtual displays for your devices comes with extended displays (Phase 4).</p>
+          {#if sel && selDev}
+            <div class="place-panel">
+              <b class="grow">Place {sel.device_name}'s display</b>
+              <select value={selDev.placement.side} disabled={placing} onchange={(e) => setPlacement(selDev.id, { side: e.currentTarget.value as VdPlacement["side"] })}>
+                {#each SIDES as x}<option value={x.id}>{x.label}</option>{/each}
+              </select>
+              <select value={selDev.placement.relative_to} disabled={placing} onchange={(e) => setPlacement(selDev.id, { relative_to: e.currentTarget.value })}>
+                <option value="">the main screen</option>
+                {#each shown.filter((o) => o.name !== selOutput) as o}<option value={o.name}>{sessionOfOutput(o.name)?.device_name ?? o.name}</option>{/each}
+              </select>
+              <label class="row small">Scale
+                <select value={selDev.placement.scale} disabled={placing} onchange={(e) => setPlacement(selDev.id, { scale: Number(e.currentTarget.value) })}>
+                  {#each SCALES as v}<option value={v}>{scaleName(v)}</option>{/each}
+                </select></label>
+            </div>
+          {/if}
+          <p class="muted small">From KScreen ({displays?.source || "kscreen-doctor"}), as KWin sees it. Dashed outlines are virtual displays; the ones NEXUS made for your devices can be clicked and moved here, and NEXUS remembers the place for next time.
+            Your real monitors are arranged in System Settings → Display Configuration.</p>
+          {#if plasmaOld}<p class="small warn-text">Plasma {st.plasma}: KWin makes every virtual display 1920×1080 whatever the device's size, so devices show it letterboxed. Plasma 6.8 sizes it to the device.</p>{/if}
         </div>
         {#if displays?.outputs.length}
           <div class="card">
@@ -474,9 +599,17 @@
                 {#if d.caps?.battery}<dt>Battery</dt><dd>{d.caps.battery.level}%{d.caps.battery.charging ? ", charging" : ""}</dd>{/if}
                 {#if d.caps?.network?.effective_type}<dt>Network</dt><dd>{d.caps.network.type ?? ""} {d.caps.network.effective_type}</dd>{/if}
                 <dt>Paired</dt><dd>{new Date(d.paired_at).toLocaleDateString()}</dd>
-                <dt>Display</dt><dd class="muted">Not assigned (extended displays: Phase 4)</dd>
+                <dt>Display</dt><dd>{d.display ? `Extra display (${d.display})` : "None now"}</dd>
+                <dt>Placed</dt><dd>
+                  <select class="mini" value={d.placement.side} onchange={(e) => setPlacement(d.id, { side: e.currentTarget.value as VdPlacement["side"] })}>
+                    {#each SIDES as x}<option value={x.id}>{x.label}</option>{/each}
+                  </select>
+                  {d.placement.relative_to || "the main screen"} ·
+                  <select class="mini" value={d.placement.scale} onchange={(e) => setPlacement(d.id, { scale: Number(e.currentTarget.value) })}>
+                    {#each SCALES as v}<option value={v}>{v ? `${Math.round(v * 100)}%` : "auto scale"}</option>{/each}
+                  </select></dd>
               </dl>
-              <label class="check small"><input type="checkbox" checked={d.allow_view} onchange={(e) => allowView(d.id, e.currentTarget.checked)} /> Can view the screen without asking</label>
+              <label class="check small"><input type="checkbox" checked={d.allow_view} onchange={(e) => allowView(d.id, e.currentTarget.checked)} /> Can view the screen or be an extra display without asking</label>
               <p class="muted tiny-note">Details are reported by the device's browser.</p>
               <div class="row wrap">
                 {#if renaming === d.id}
@@ -517,60 +650,112 @@
           {/if}
           <p class="muted small">Round trip is measured by this computer every 2 seconds over the encrypted connection. A device that drops off reconnects by itself.</p>
         </div>
-        <div class="card">
-          <div class="row"><h2 class="grow">Screen mirroring</h2>
-            {#if mirror}
-              <select value={mirror.preset} onchange={(e) => mirrorQuality(e.currentTarget.value)} title="Quality for every viewing device">
+        {#if st.mirror_error}<p class="small warn-text selectable">Last session that failed: {st.mirror_error}</p>{/if}
+        {#if !sessions.length}
+          <div class="card"><h2>Screen sessions</h2>
+            <p class="muted">Nothing is shared right now. On a paired device, press <b>Show screen</b> or <b>Use as extra display</b>, or apply a layout.</p></div>
+        {/if}
+        {#each sessions as m (m.id)}
+          {@const vw = viewersOf(m.id)}
+          <div class="card session">
+            <div class="row"><Icon name={m.kind === "extend" ? "MonitorUp" : "Monitor"} size={18} />
+              <h2 class="grow">{m.kind === "extend" ? `Extra display for ${m.device_name}` : "Screen mirroring"}</h2>
+              <select value={m.preset} onchange={(e) => sessionQuality(m, e.currentTarget.value)} title={m.kind === "extend" ? "Quality of this display's stream (its size stays the device's)" : "Quality for every viewing device"}>
                 {#each PRESETS as p}<option value={p.id}>{p.label}</option>{/each}
-                {#if mirror.preset === "custom"}<option value="custom">Custom (set on the device)</option>{/if}
+                {#if m.preset === "custom"}<option value="custom">Custom (set on the device)</option>{/if}
               </select>
-              <button class="danger" onclick={() => stopMirror()}><Icon name="Square" size={14} /> Stop sharing</button>
-            {/if}
-          </div>
-          {#if st.mirror_error && !mirror}<p class="small warn-text selectable">Last session ended: {st.mirror_error}</p>{/if}
-          {#if !mirror}
-            <p class="muted">Nobody is viewing the screen. On a paired device, press <b>Show screen</b>.</p>
-          {:else}
-            {#if mirror.source_kind === "test"}<p class="small warn-text">NEXUS_VD_TEST_SOURCE is set, so devices see a test pattern, not your screen.</p>{/if}
-            <div class="tiles">
-              <div class="card tile"><span class="muted small">State</span><b>{({ starting: "Starting", running: "Sharing", idle: "Idle" } as Record<string, string>)[mirror.state]}</b>
-                <span class="muted small ellipsis">{mirror.source || "Waiting for the screen-sharing dialog"}</span></div>
-              <div class="card tile"><span class="muted small">Picture</span><b>{mirror.width ? `${mirror.width}×${mirror.height}` : "–"}</b>
-                <span class="muted small">{presetName(mirror.preset)} · up to {mirror.fps} fps</span></div>
-              <div class="card tile"><span class="muted small">Frames</span><b>{mirror.measured_fps} fps</b>
-                <span class="muted small">{mirror.frames} encoded</span></div>
-              <div class="card tile"><span class="muted small">Bitrate</span><b>{mbit(mirror.measured_kbps)}</b>
-                <span class="muted small">set {mbit(mirror.bitrate_kbps)}{mirror.bitrate_kbps < mirror.target_kbps ? ` (lowered from ${mbit(mirror.target_kbps)})` : ""}</span></div>
-              <div class="card tile"><span class="muted small">Encoder</span><b>{mirror.encode_ms ? `${mirror.encode_ms.toFixed(1)} ms` : "–"}</b>
-                <span class="muted small ellipsis" title={mirror.encoder}>{mirror.encoder}</span></div>
+              <button class="danger" onclick={() => stopSession(m)}><Icon name="Square" size={14} /> {m.kind === "extend" ? "Remove display" : "Stop sharing"}</button>
             </div>
-            {#if viewers.length}
+            {#if m.source_kind === "test"}<p class="small warn-text">NEXUS_VD_TEST_SOURCE is set, so devices see a test pattern, not your screen.</p>{/if}
+            <div class="tiles">
+              <div class="card tile"><span class="muted small">State</span><b>{({ starting: "Starting", running: m.kind === "extend" ? "Showing" : "Sharing", idle: "Idle" } as Record<string, string>)[m.state]}</b>
+                <span class="muted small ellipsis" title={m.output ?? m.source}>{m.kind === "extend" ? (m.output ?? "Waiting for KWin's new display") : (m.source || "Waiting for the screen-sharing dialog")}</span></div>
+              <div class="card tile"><span class="muted small">Picture</span><b>{m.width ? `${m.width}×${m.height}` : "–"}</b>
+                <span class="muted small">{presetName(m.preset)} · up to {m.fps} fps</span></div>
+              <div class="card tile"><span class="muted small">Frames</span><b>{m.measured_fps} fps</b>
+                <span class="muted small">{m.frames} encoded</span></div>
+              <div class="card tile"><span class="muted small">Bitrate</span><b>{mbit(m.measured_kbps)}</b>
+                <span class="muted small">set {mbit(m.bitrate_kbps)}{m.bitrate_kbps < m.target_kbps ? ` (lowered from ${mbit(m.target_kbps)})` : ""}</span></div>
+              <div class="card tile"><span class="muted small">Encoder</span><b>{m.encode_ms ? `${m.encode_ms.toFixed(1)} ms` : "–"}</b>
+                <span class="muted small ellipsis" title={m.encoder}>{m.encoder}</span></div>
+            </div>
+            {#if vw.length}
               <table class="table small">
                 <thead><tr><th>Device</th><th>State</th><th>Sent</th><th>Shown on device</th><th>Decode / on screen</th><th>Round trip</th><th>Skipped</th><th></th></tr></thead>
                 <tbody>
-                  {#each viewers as c (c.id)}
-                    {@const m = c.mirror!}
+                  {#each vw as c (c.id)}
+                    {@const v = c.mirror!}
                     <tr>
                       <td>{c.name}</td>
-                      <td>{m.state === "streaming" ? `Watching ${since(m.since)}` : "Starting"}</td>
-                      <td>{m.sent_fps} fps · {mbit(m.sent_kbps)}</td>
-                      <td>{m.client.fps ? `${m.client.fps} fps · ${m.client.width}×${m.client.height}` : "–"}</td>
-                      <td>{m.client.fps ? `${m.client.decode_ms} / ${m.client.display_ms} ms` : "–"}</td>
+                      <td>{v.state === "streaming" ? `${m.kind === "extend" ? "Showing" : "Watching"} ${since(v.since)}` : "Starting"}</td>
+                      <td>{v.sent_fps} fps · {mbit(v.sent_kbps)}</td>
+                      <td>{v.client.fps ? `${v.client.fps} fps · ${v.client.width}×${v.client.height}` : "–"}</td>
+                      <td>{v.client.fps ? `${v.client.decode_ms} / ${v.client.display_ms} ms` : "–"}</td>
                       <td>{c.rtt_avg_ms != null ? `${c.rtt_avg_ms} ms` : "–"}</td>
-                      <td>{m.dropped} here · {m.client.dropped} on device</td>
-                      <td><button class="ghost small" title="Stop showing the screen on this device" onclick={() => stopMirror(c.id)}><Icon name="X" size={14} /> Stop</button></td>
+                      <td>{v.dropped} here · {v.client.dropped} on device</td>
+                      <td><button class="ghost small" title="Stop on this device" onclick={() => stopMirror(c.id)}><Icon name="X" size={14} /> Stop</button></td>
                     </tr>
                   {/each}
                 </tbody>
               </table>
             {/if}
-            <p class="muted small">All devices watch the same stream, so a quality change applies to all of them. "Skipped" counts frames left out because the network or device couldn't keep up; the stream then jumps to the newest picture instead of falling behind.
-              {#if mirror.viewers === 0} With nobody watching, capture stops after 30 seconds.{/if}</p>
-          {/if}
-        </div>
+            {#if m.viewers === 0}<p class="muted small">Nobody is watching; it stops after 30 seconds{m.kind === "extend" ? " and the display is removed (windows on it move back)" : ""}.</p>{/if}
+          </div>
+        {/each}
+        {#if sessions.length}
+          <p class="muted small">Every device that shows the screen watches the same stream, so a quality change there applies to all of them. Each extra display has its own stream at the device's size.
+            "Skipped" counts frames left out because the network or device couldn't keep up; the stream then jumps to the newest picture instead of falling behind.</p>
+        {/if}
       {:else if tab === "layouts"}
-        <div class="empty"><Icon name="Layers" size={30} /><div class="big">Saved layouts aren't built yet</div>
-          <p>A layout will remember which device shows which display, where the displays sit and how they stream, so a setup like "iPad as a second screen" comes back in one click. It needs extended displays first (Phase 4 and 5).</p></div>
+        <div class="card">
+          <div class="row"><h2 class="grow">Layouts</h2>
+            {#if activeLayout}<button onclick={stopLayout}><Icon name="Square" size={14} /> Stop {activeLayout.name}</button>{/if}
+            <button onclick={startBuild} disabled={!devices.length}><Icon name="Plus" size={14} /> New layout</button>
+            <button class="primary" onclick={() => saveLayout(true)} disabled={!sessions.length} title="Save which devices show the screen or are extra displays right now">Save what runs now</button>
+          </div>
+          <p class="muted small">A layout remembers which device shows the screen and which is an extra display, where each display sits and how it streams. Applying it starts the devices that are connected and stops the others; devices that connect later start by themselves while it is active.</p>
+          {#if !layouts.length && !building}<p class="muted">No layouts yet.</p>{/if}
+          {#each layouts as l (l.id)}
+            <div class="layout" class:on={l.id === st.active_layout}>
+              <div class="row">
+                <Icon name="Layers" size={16} />
+                {#if renamingLayout === l.id}
+                  <input type="text" class="grow" bind:value={layoutRenameText} maxlength="60" onkeydown={(e) => { if (e.key === "Enter") saveLayoutRename(); if (e.key === "Escape") renamingLayout = null; }} />
+                  <button class="small primary" onclick={saveLayoutRename}>Save</button>
+                {:else}
+                  <b class="grow ellipsis">{l.name}{l.id === st.active_layout ? " · active" : ""}</b>
+                  <button class="small" onclick={() => { renamingLayout = l.id; layoutRenameText = l.name; }}><Icon name="Pencil" size={14} /></button>
+                {/if}
+                <button class="small danger" onclick={() => deleteLayout(l)}><Icon name="Trash2" size={14} /></button>
+                <button class="small primary" onclick={() => applyLayout(l)}><Icon name="Play" size={14} /> Apply</button>
+              </div>
+              <ul class="plain small muted">
+                {#each l.entries as e}<li>{entryLine(e)}{deviceById(e.device)?.online ? "" : " (offline)"}</li>{/each}
+              </ul>
+            </div>
+          {/each}
+        </div>
+        {#if building}
+          <div class="card form-card">
+            <h2>New layout</h2>
+            <label class="field"><span>Name</span><input type="text" bind:value={layoutName} maxlength="60" placeholder="Desk with iPad" /></label>
+            <table class="table small">
+              <thead><tr><th>Device</th><th>Role</th><th>Quality</th><th>Where (extra display)</th></tr></thead>
+              <tbody>
+                {#each devices as d (d.id)}
+                  <tr>
+                    <td>{d.name}</td>
+                    <td><select bind:value={draft[d.id].mode}><option value="">Not in this layout</option><option value="mirror">Shows the screen</option><option value="extend">Extra display</option></select></td>
+                    <td><select bind:value={draft[d.id].preset} disabled={!draft[d.id].mode}><option value="">Computer's default</option>{#each PRESETS as p}<option value={p.id}>{p.label}</option>{/each}</select></td>
+                    <td class="muted">{draft[d.id].mode === "extend" ? `${SIDES.find((x) => x.id === d.placement.side)?.label} ${d.placement.relative_to || "the main screen"} (change it in Devices)` : "–"}</td>
+                  </tr>
+                {/each}
+              </tbody>
+            </table>
+            <div class="row"><span class="grow"></span><button onclick={() => (building = false)}>Cancel</button>
+              <button class="primary" onclick={() => saveLayout(false)} disabled={!layoutName.trim() || !Object.values(draft).some((x) => x.mode)}>Save layout</button></div>
+          </div>
+        {/if}
       {:else if tab === "streaming"}
         {#if app.settings}
           <div class="card form-card">
@@ -604,7 +789,8 @@
         </div>
         <div class="card">
           <div class="row"><h2 class="grow">Shared screen</h2>
-            {#if st.source_remembered}<button class="small" onclick={forgetSource}>Ask again next time</button>{/if}</div>
+            {#if st.source_remembered}<button class="small" onclick={() => forgetSource(false)}>Ask again next time</button>{/if}
+            {#if st.virtual_remembered}<button class="small" onclick={() => forgetSource(true)}>Ask again for extra displays</button>{/if}</div>
           <p class="small muted">{st.source_remembered
             ? "KDE remembers the screen you chose in its sharing dialog, so devices start without asking you to pick again."
             : "The first time a device views the screen, KDE's sharing dialog asks which screen to share. NEXUS keeps that choice until you reset it here."}</p>
@@ -706,6 +892,17 @@
   .screen { position: absolute; box-sizing: border-box; border: 2px solid var(--border); background: var(--surface-2); border-radius: 4px;
     display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; overflow: hidden; padding: 4px; text-align: center; }
   .screen.virtual { border-style: dashed; border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, var(--surface)); }
+  button.screen { font: inherit; color: inherit; cursor: pointer; height: auto; }
+  .screen.mine { border-style: solid; }
+  .screen.sel { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 45%, transparent); }
+  .place-panel { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 10px; margin-bottom: 8px; border-radius: var(--radius); background: var(--surface-2); }
+  .session { margin-bottom: var(--gap); display: flex; flex-direction: column; gap: 8px; }
+  .session h2 { margin: 0; }
+  .session .tiles { margin-bottom: 0; }
+  .layout { padding: 8px 0; border-bottom: 1px solid var(--border); display: flex; flex-direction: column; gap: 4px; }
+  .layout:last-child { border-bottom: none; }
+  .layout.on b { color: var(--accent); }
+  select.mini { height: 22px; padding: 0 4px; font-size: 0.95em; }
   .table { width: 100%; border-collapse: collapse; }
   .table th { text-align: left; color: var(--muted); font-weight: 500; padding: 4px 8px; border-bottom: 1px solid var(--border); }
   .table td { padding: 6px 8px; border-bottom: 1px solid var(--border); }

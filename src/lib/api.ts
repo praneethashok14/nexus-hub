@@ -25,20 +25,24 @@ export interface VdSettings { enabled: boolean; port: number; name: string; mdns
 // NEXUS Virtual Desktop (types mirror vd/src/proto.rs)
 export interface VdDevice {
   id: string; name: string; platform: string; form: string; paired_at: number; last_seen: number; last_address: string;
-  caps: VdCaps; online: boolean; allow_view: boolean;
+  caps: VdCaps; online: boolean; allow_view: boolean; placement: VdPlacement; display: string | null;
 }
+export interface VdPlacement { side: "right" | "left" | "above" | "below"; relative_to: string; scale: number }
+export interface VdLayoutEntry { device: string; mode: "mirror" | "extend"; quality: VdQuality; placement: VdPlacement }
+export interface VdLayout { id: string; name: string; entries: VdLayoutEntry[]; created_at: number }
 export interface VdConnection {
   id: number; state: "hello" | "pairing" | "authenticated"; device: string | null; name: string; platform: string; address: string;
   since: number; rtt_ms: number | null; rtt_avg_ms: number | null; caps: VdCaps; mirror: VdViewer | null;
 }
 export interface VdClientStats { fps: number; decode_ms: number; display_ms: number; decoded: number; dropped: number; kbps: number; width: number; height: number }
-export interface VdViewer { state: "approval" | "starting" | "streaming"; since: number; sent_fps: number; sent_kbps: number; dropped: number; client: VdClientStats }
-export interface VdMirror {
+export interface VdViewer { state: "approval" | "starting" | "streaming"; mode: "mirror" | "extend"; session: number | null; since: number; sent_fps: number; sent_kbps: number; dropped: number; client: VdClientStats }
+export interface VdSession {
+  id: number; kind: "mirror" | "extend"; device: string | null; device_name: string; output: string | null;
   state: "starting" | "running" | "idle"; source_kind: "portal" | "test"; source: string; encoder: string; hardware: boolean; preset: string;
   width: number; height: number; fps: number; target_kbps: number; bitrate_kbps: number; measured_kbps: number; measured_fps: number;
   encode_ms: number; frames: number; viewers: number; started_at: number;
 }
-export interface VdViewRequest { id: string; conn: number; device: string; name: string; platform: string; address: string; received_at: number; expires_at: number }
+export interface VdViewRequest { id: string; mode: "mirror" | "extend"; conn: number; device: string; name: string; platform: string; address: string; received_at: number; expires_at: number }
 export interface VdEncoder { element: string; label: string; hardware: boolean; works: boolean; detail: string }
 export interface VdQuality { preset: string; height?: number; fps?: number; kbps?: number }
 export interface VdPairing { code: string; display_code: string; expires_at: number; urls: string[]; qr_svg: string }
@@ -63,7 +67,8 @@ export interface VdStatus {
   listening: boolean; listen_error: string | null; host_id: string; host_name: string; ca_fingerprint: string; urls: string[];
   addresses: { interface: string; ip: string }[]; mdns: { active: boolean; host_name: string; error: string | null };
   devices: VdDevice[]; connections: VdConnection[]; pairing: VdPairing | null; requests: VdRequest[];
-  mirror: VdMirror | null; mirror_error: string | null; view_requests: VdViewRequest[]; source_remembered: boolean;
+  sessions: VdSession[]; mirror_error: string | null; view_requests: VdViewRequest[]; source_remembered: boolean;
+  virtual_remembered: boolean; plasma: string | null; layouts: VdLayout[]; active_layout: string | null;
 }
 export interface VdState { enabled: boolean; running: boolean; error: string | null; status: VdStatus | null }
 export interface VdCheck { id: string; label: string; state: "ok" | "warn" | "missing" | "info"; detail: string }
@@ -379,8 +384,16 @@ export const api = {
   vdViewDecide: (id: string, decision: "once" | "always" | "decline") => invoke<void>("vd_view_decide", { id, decision }),
   vdDeviceAllowView: (id: string, allow: boolean) => invoke<void>("vd_device_allow_view", { id, allow }),
   vdMirrorStop: (conn?: number) => invoke<void>("vd_mirror_stop", { conn: conn ?? null }),
-  vdMirrorQuality: (quality: VdQuality) => invoke<void>("vd_mirror_quality", { quality }),
-  vdMirrorForgetSource: () => invoke<void>("vd_mirror_forget_source"),
+  vdMirrorQuality: (quality: VdQuality, session?: number) => invoke<void>("vd_mirror_quality", { quality, session: session ?? null }),
+  vdMirrorForgetSource: (virtualScreen = false) => invoke<void>("vd_mirror_forget_source", { virtualScreen }),
+  vdSessionStop: (id: number) => invoke<void>("vd_session_stop", { id }),
+  vdDevicePlacement: (id: string, placement: VdPlacement) => invoke<void>("vd_device_placement", { id, placement }),
+  vdDisplayPlace: (output: string, placement: VdPlacement) => invoke<void>("vd_display_place", { output, placement }),
+  vdLayoutSave: (name: string, entries?: VdLayoutEntry[]) => invoke<VdLayout>("vd_layout_save", { name, entries: entries ?? null }),
+  vdLayoutApply: (id: string) => invoke<number>("vd_layout_apply", { id }),
+  vdLayoutStop: () => invoke<void>("vd_layout_stop"),
+  vdLayoutDelete: (id: string) => invoke<void>("vd_layout_delete", { id }),
+  vdLayoutRename: (id: string, name: string) => invoke<void>("vd_layout_rename", { id, name }),
   vdEncoders: (fresh = false) => invoke<VdEncoder[]>("vd_encoders", { fresh }),
 
   dataClear: (what: "chats" | "clipboard" | "recent_apps" | "shelf") => invoke<void>("data_clear", { what }),

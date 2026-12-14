@@ -215,6 +215,22 @@ function onHost(m) {
     case "ping":
       send({ t: "pong", n: m.n });
       break;
+    case "start": {
+      // NEXUS Hub applied a layout that includes this device.
+      if (m.quality && m.quality.preset !== undefined) {
+        $("mirror-quality").value = m.quality.preset ?? "";
+        $("custom-fields").hidden = m.quality.preset !== "custom";
+        if (m.quality.preset === "custom") {
+          $("c-height").value = String(m.quality.height ?? 1080);
+          $("c-fps").value = String(m.quality.fps ?? 30);
+          $("c-mbps").value = String((m.quality.kbps ?? 8000) / 1000);
+        }
+      }
+      const mode = m.mode === "extend" ? "extend" : "mirror";
+      if (mv.open && mv.mode === mode) break;
+      startMirror(true, mode);
+      break;
+    }
     case "mirror_wait":
       viewerStatus(m.message);
       break;
@@ -445,6 +461,7 @@ async function checkTrust() {
 // ---------- screen mirroring ----------
 const mv = {
   open: false, // viewer shown
+  mode: "mirror", // or "extend" (this device is an extra display)
   info: null, // StreamInfo from the host
   host: null, // last mirror_stats
   statsOn: localStorage.getItem("nexus-vd:stats") === "1",
@@ -467,7 +484,7 @@ const player = new Player($("screen"), {
   },
   firstFrame() {
     $("v-status").hidden = true;
-    sessionStorage.setItem(RESUME, "1");
+    sessionStorage.setItem(RESUME, mv.mode);
     hideBarSoon();
   },
 });
@@ -510,6 +527,10 @@ function renderMirrorCard(error) {
     problem = "The NEXUS on this computer is too old for screen mirroring. Update NEXUS Hub.";
   }
   btn.disabled = !!problem;
+  const noExtend = !!problem || !(state.features && state.features.extend);
+  $("btn-extend").disabled = noExtend;
+  $("extend-note").hidden = !!problem || !noExtend;
+  $("extend-note").textContent = noExtend && !problem ? "Extra displays need NEXUS 1.4 or newer on the computer." : "";
   const e = problem || error;
   $("mirror-error").hidden = !e;
   $("mirror-error").textContent = e ?? "";
@@ -550,22 +571,43 @@ function closeViewer(error, isError) {
   }
 }
 
-function startMirror(auto = false) {
+/// This screen in device pixels, the long side first when held sideways.
+function screenSize() {
+  const dpr = window.devicePixelRatio || 1;
+  let w = Math.round(screen.width * dpr);
+  let h = Math.round(screen.height * dpr);
+  const landscape = (screen.orientation?.type ?? "").startsWith("landscape") || window.innerWidth > window.innerHeight;
+  if (landscape !== w > h) [w, h] = [h, w];
+  // keep it within 4K; the scale follows so things stay the same size
+  const k = Math.min(1, 3840 / Math.max(w, h));
+  return { width: Math.round((w * k) / 2) * 2, height: Math.round((h * k) / 2) * 2, scale: Math.max(1, dpr * k) };
+}
+
+function startMsg(mode) {
+  const m = { t: "mirror_start", mode, quality: chosenQuality() };
+  return mode === "extend" ? { ...m, ...screenSize() } : m;
+}
+
+function startMirror(auto = false, mode = "mirror") {
   if (!webCodecsAvailable()) return renderMirrorCard();
   saveQuality();
+  mv.mode = mode;
   openViewer(auto);
-  send({ t: "mirror_start", quality: chosenQuality() });
+  send(startMsg(mode));
 }
 
 function resumeMirror() {
-  if (mv.open || sessionStorage.getItem(RESUME) === "1") {
+  const saved = sessionStorage.getItem(RESUME);
+  if (mv.open || saved) {
+    if (!mv.open) mv.mode = saved === "extend" ? "extend" : "mirror";
     loadQuality();
     if (!mv.open) openViewer(true);
-    send({ t: "mirror_start", quality: chosenQuality() });
+    send(startMsg(mv.mode));
   }
 }
 
-$("btn-mirror").addEventListener("click", () => startMirror(false));
+$("btn-mirror").addEventListener("click", () => startMirror(false, "mirror"));
+$("btn-extend").addEventListener("click", () => startMirror(false, "extend"));
 $("mirror-quality").addEventListener("change", () => {
   $("custom-fields").hidden = $("mirror-quality").value !== "custom";
   saveQuality();

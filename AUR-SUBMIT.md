@@ -195,3 +195,21 @@ For the fastest encoder install `gst-plugins-bad` (VA-API on Intel/AMD, NVENC on
 After installing on CachyOS: Virtual Desktop → Turn on, then Add device and scan the QR
 code with your phone. If the phone can't load the page, run `sudo ufw allow 53318/tcp`.
 `journalctl --user -u nexus-vd` shows the service's log.
+
+## Releasing 1.4.0 (Virtual Desktop: extra displays and layouts)
+
+If 1.2.0 and 1.3.0 were never pushed, run the 1.3.0 tag lines first (they tag the older
+commits), then this. The AUR goes straight to 1.4.0.
+
+```bash
+cd ~/Documents/"pranee kutti"/nexus-hub-git
+git push origin main
+git tag -a v1.4.0 -m "NEXUS 1.4.0" && git push origin v1.4.0
+cd ../aur_create/nexus-hub
+cp ../../nexus-hub-git/aur/PKGBUILD ../../nexus-hub-git/aur/.SRCINFO .
+git add PKGBUILD .SRCINFO && git commit -m "Update to 1.4.0" && git push
+```
+
+Extra displays need `xdg-desktop-portal-kde` and `libkscreen` (both come with Plasma).
+`journalctl --user -u nexus-vd` shows which virtual output KWin made and the
+`kscreen-doctor` call that placed it.

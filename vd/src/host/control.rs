@@ -158,13 +158,50 @@ async fn handle(host: &Arc<Host>, cmd: &str, args: &Value) -> Result<Value, Stri
         }
         "mirror_quality" => {
             let q: crate::proto::Quality = serde_json::from_value(args["quality"].clone()).map_err(|e| e.to_string())?;
-            host.mirror.set_quality(q);
+            let id = args["session"].as_u64().or_else(|| host.mirror.mirror_session()).ok_or("Nothing is being shared.")?;
+            host.mirror.set_quality(id, q);
+            host.changed();
+            Ok(Value::Null)
+        }
+        "session_stop" => {
+            let id = args["id"].as_u64().ok_or("missing id")?;
+            if !host.mirror.stop_session(id, "Stopped from NEXUS Hub on the computer.").await {
+                return Err("That session has already ended.".into());
+            }
             host.changed();
             Ok(Value::Null)
         }
         "mirror_forget_source" => {
-            super::capture::forget_token(&host.data_dir);
+            super::capture::forget_token(&host.data_dir, args["virtual"].as_bool().unwrap_or(false));
             host.changed();
+            Ok(Value::Null)
+        }
+        "device_placement" => {
+            host.device_placement(str_arg(args, "id")?, placement(args)?).await?;
+            Ok(Value::Null)
+        }
+        "display_place" => {
+            host.display_place(str_arg(args, "output")?, placement(args)?).await?;
+            Ok(Value::Null)
+        }
+        "layout_save" => {
+            let entries = match &args["entries"] {
+                Value::Null => None,
+                v => Some(serde_json::from_value(v.clone()).map_err(|e| e.to_string())?),
+            };
+            Ok(to(&host.layout_save(str_arg(args, "name")?, entries)?))
+        }
+        "layout_apply" => Ok(json!(host.layout_apply(str_arg(args, "id")?).await?)),
+        "layout_stop" => {
+            host.layout_stop().await?;
+            Ok(Value::Null)
+        }
+        "layout_delete" => {
+            host.layout_delete(str_arg(args, "id")?)?;
+            Ok(Value::Null)
+        }
+        "layout_rename" => {
+            host.layout_rename(str_arg(args, "id")?, str_arg(args, "name")?)?;
             Ok(Value::Null)
         }
         "encoders" => {
@@ -175,6 +212,10 @@ async fn handle(host: &Arc<Host>, cmd: &str, args: &Value) -> Result<Value, Stri
         "shutdown" => Ok(Value::Null),
         _ => Err(format!("unknown command {cmd}")),
     }
+}
+
+fn placement(args: &Value) -> Result<crate::proto::Placement, String> {
+    serde_json::from_value(args["placement"].clone()).map_err(|e| format!("placement: {e}"))
 }
 
 fn to<T: serde::Serialize>(v: &T) -> Value {

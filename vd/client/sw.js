@@ -1,6 +1,6 @@
 // Keeps the page's files for offline start (the connection itself always needs the
 // computer). Browsers only run this once the computer's certificate is trusted.
-const CACHE = "nexus-vd-2";
+const CACHE = "nexus-vd-3";
 const FILES = ["/", "/app.js", "/caps.js", "/player.js", "/style.css", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png"];
 
 self.addEventListener("install", (e) => {

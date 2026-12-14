@@ -3,7 +3,7 @@
 # NEXUS
 
 A productivity hub for KDE Plasma on Arch and CachyOS: Nexus Search (Meta+Space),
-the NEXUS Notch (a floating island at the top of the screen), AI chat with six providers and tools, a command palette, a system monitor, quick actions, clipboard history, NEXUS Drop file sharing (LocalSend and AirDrop), Virtual Desktop (pair phones and tablets, first part), automation
+the NEXUS Notch (a floating island at the top of the screen), AI chat with six providers and tools, a command palette, a system monitor, quick actions, clipboard history, NEXUS Drop file sharing (LocalSend and AirDrop), Virtual Desktop (phones and tablets as mirrors or extra displays), automation
 rules and extensions, in one plain, native-feeling window.
 
 Rust backend (Tauri 2), HTML frontend (Svelte + TypeScript), SQLite storage,
@@ -108,8 +108,11 @@ camera; then allow the device in NEXUS (both screens show the same number). Pair
 connect from the browser, and can install the page as an app once they trust NEXUS's
 certificate (the page shows how). A paired device can show this computer's screen: press
 *Show screen* on it and allow it in NEXUS (KDE asks once which screen to share). Pick a
-quality preset on the device; Sessions in NEXUS shows live statistics. Controlling the
-computer from the device, and devices as extra displays, come next; the plan is in
+quality preset on the device; Sessions in NEXUS shows live statistics. Press *Use as
+extra display* instead and the device becomes a new screen next to your monitors (KDE
+asks once: choose *Share virtual screen*); place it in Displays. Layouts save which device
+does what and start them in one click. Controlling the computer from the device comes
+next; the plan is in
 [`docs/VIRTUAL-DESKTOP.md`](docs/VIRTUAL-DESKTOP.md). If devices can't connect, allow the
 port: `sudo ufw allow 53318/tcp`.
 

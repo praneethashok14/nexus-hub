@@ -1,21 +1,27 @@
-//! Screen mirroring: one shared capture + encoder, any number of viewing devices.
+//! Capture sessions and the devices watching them.
+//!
+//! Two kinds of session:
+//! - **mirror**: a real screen, shared by every device that shows it (one encoder).
+//! - **extend**: a virtual screen KWin creates for one device, which becomes an extra
+//!   display of this computer (one per device, placed next to the real screens).
 //!
 //! - A device asks with `mirror_start`. Unless it is allowed to view without asking,
-//!   the Hub shows a request (Allow once / Always / Decline).
-//! - The first viewer starts the capture (the portal may show its dialog on the
-//!   computer). Later viewers join the running stream at the next keyframe.
+//!   the Hub shows a request (Allow / Always allow / Decline).
+//! - Starting a session may show the system's screen-sharing dialog on the computer the
+//!   first time; the choice is remembered with a portal restore token.
 //! - Each viewer has a small queue. When it fills up (slow network or device), frames
 //!   are skipped until the next keyframe and the encoder is asked for one, so a slow
 //!   device catches up instead of falling further behind. With adaptive quality on,
 //!   the bitrate steps down while that happens and back up once it stops.
-//! - When the last viewer leaves, the capture keeps running for [`LINGER`] so a quick
-//!   reconnect (a phone waking up, a page reload) resumes at once.
+//! - When the last viewer of a session leaves, the session keeps running for [`LINGER`]
+//!   so a quick reconnect (a phone waking up, a page reload) resumes at once; for an
+//!   extra display that also keeps the windows on it from jumping back.
 
 use super::capture::{self, Source};
-use super::{now_ms, random_id, Host, Out};
+use super::{display, now_ms, random_id, Host, Out};
 use crate::proto::{
-    ClientStats, Event, HostMsg, MirrorInfo, Quality, StreamInfo, Target, ViewRequestInfo, ViewerInfo, FRAME_HEADER_LEN,
-    FRAME_VIDEO,
+    ClientStats, Event, HostMsg, Placement, Quality, SessionInfo, StreamInfo, Target, ViewRequestInfo, ViewerInfo,
+    FRAME_HEADER_LEN, FRAME_VIDEO,
 };
 use gst::prelude::*;
 use hyper::body::Bytes;
@@ -25,11 +31,11 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 
-/// How long the capture keeps running with nobody watching.
+/// How long a session keeps running with nobody watching.
 pub const LINGER: Duration = Duration::from_secs(30);
 /// How long a viewing request waits for an answer in the Hub.
 const REQUEST_TTL: Duration = Duration::from_secs(90);
-/// After "Allow once", a device that drops off may resume without asking for this long.
+/// After "Allow", a device that drops off may resume without asking for this long.
 const GRANT_GRACE: Duration = Duration::from_secs(120);
 /// Frames queued per viewer before the host starts skipping.
 pub const VIEWER_QUEUE: usize = 6;
@@ -42,11 +48,30 @@ pub enum Video {
     Frame(Bytes),
 }
 
+#[derive(Clone, PartialEq, Debug)]
+pub enum Kind {
+    Mirror,
+    /// An extra display for this device: its size in device pixels and pixel ratio.
+    Extend { device: String, name: String, size: (u32, u32), scale: f64 },
+}
+
+impl Kind {
+    pub fn mode(&self) -> &'static str {
+        match self {
+            Kind::Mirror => "mirror",
+            Kind::Extend { .. } => "extend",
+        }
+    }
+}
+
 struct Viewer {
     device: String,
     name: String,
     platform: String,
     address: String,
+    /// What it asked for (`session` is set once it's let in).
+    kind: Kind,
+    session: Option<u64>,
     /// Waiting for approval under this request id.
     request: Option<String>,
     tx: mpsc::UnboundedSender<Out>,
@@ -60,7 +85,6 @@ struct Viewer {
     sent_kbps: f64,
     dropped: u64,
     client: ClientStats,
-    /// What the device asked for (applied when it's let in).
     quality: Quality,
 }
 
@@ -73,10 +97,17 @@ struct Request {
 
 struct Session {
     id: u64,
+    kind: Kind,
+    quality: Quality,
     running: bool,
     pipe: Option<capture::Pipeline>,
     source: Option<Source>,
     source_size: (u32, u32),
+    /// KScreen output KWin made for an extend session.
+    output: Option<String>,
+    /// Its KWin scale when the placement says "automatic": the device's pixel ratio
+    /// when the output has the device's size, else 1.
+    auto_scale: f64,
     info: StreamInfo,
     target: Target,
     bitrate: u32,
@@ -91,26 +122,41 @@ struct Session {
     drops: u64,
     calm_ticks: u32,
     last_key_request: Option<Instant>,
+    idle_since: Option<Instant>,
     bus_stop: Arc<AtomicBool>,
 }
 
 #[derive(Default)]
 struct State {
     viewers: HashMap<u64, Viewer>,
-    session: Option<Session>,
-    quality: Quality,
+    sessions: HashMap<u64, Session>,
     last_error: Option<String>,
     /// device → None while its granted connection is open, Some(until) afterwards.
     grants: HashMap<String, Option<Instant>>,
     requests: HashMap<String, Request>,
-    idle_since: Option<Instant>,
     next_session: u64,
     ticks: u64,
+}
+
+impl State {
+    fn session_for(&self, kind: &Kind) -> Option<u64> {
+        self.sessions
+            .values()
+            .find(|s| match (kind, &s.kind) {
+                (Kind::Mirror, Kind::Mirror) => true,
+                (Kind::Extend { device: a, .. }, Kind::Extend { device: b, .. }) => a == b,
+                _ => false,
+            })
+            .map(|s| s.id)
+    }
 }
 
 #[derive(Default)]
 pub struct Mirror {
     st: Mutex<State>,
+    /// Portal sessions are opened one at a time: each start uses up the restore token
+    /// and returns a new one.
+    portal_lock: tokio::sync::Mutex<()>,
 }
 
 /// Arguments for [`Mirror::request`].
@@ -123,6 +169,7 @@ pub struct Join {
     pub tx: mpsc::UnboundedSender<Out>,
     pub video: mpsc::Sender<Video>,
     pub quality: Quality,
+    pub kind: Kind,
 }
 
 fn send(tx: &mpsc::UnboundedSender<Out>, m: HostMsg) {
@@ -132,35 +179,51 @@ fn send(tx: &mpsc::UnboundedSender<Out>, m: HostMsg) {
 impl Mirror {
     // ----- status -----
 
-    pub fn info(&self) -> Option<MirrorInfo> {
+    pub fn sessions(&self) -> Vec<SessionInfo> {
         let st = self.st.lock().unwrap();
-        let s = st.session.as_ref()?;
-        let viewers = st.viewers.values().filter(|v| v.request.is_none()).count() as u32;
-        Some(MirrorInfo {
-            state: if !s.running {
-                "starting".into()
-            } else if viewers == 0 {
-                "idle".into()
-            } else {
-                "running".into()
-            },
-            source_kind: s.info.source_kind.clone(),
-            source: s.info.source.clone(),
-            encoder: s.info.encoder.clone(),
-            hardware: s.info.hardware,
-            preset: s.info.preset.clone(),
-            width: s.info.width,
-            height: s.info.height,
-            fps: s.target.fps,
-            target_kbps: s.target.kbps,
-            bitrate_kbps: s.bitrate,
-            measured_kbps: s.measured_kbps,
-            measured_fps: s.measured_fps,
-            encode_ms: s.encode_ms,
-            frames: s.frames,
-            viewers,
-            started_at: s.started_at,
-        })
+        let mut v: Vec<SessionInfo> = st
+            .sessions
+            .values()
+            .map(|s| {
+                let viewers = st.viewers.values().filter(|v| v.request.is_none() && v.session == Some(s.id)).count() as u32;
+                let (device, device_name) = match &s.kind {
+                    Kind::Mirror => (None, String::new()),
+                    Kind::Extend { device, name, .. } => (Some(device.clone()), name.clone()),
+                };
+                SessionInfo {
+                    id: s.id,
+                    kind: s.kind.mode().into(),
+                    device,
+                    device_name,
+                    output: s.output.clone(),
+                    state: if !s.running {
+                        "starting".into()
+                    } else if viewers == 0 {
+                        "idle".into()
+                    } else {
+                        "running".into()
+                    },
+                    source_kind: s.info.source_kind.clone(),
+                    source: s.info.source.clone(),
+                    encoder: s.info.encoder.clone(),
+                    hardware: s.info.hardware,
+                    preset: s.info.preset.clone(),
+                    width: s.info.width,
+                    height: s.info.height,
+                    fps: s.target.fps,
+                    target_kbps: s.target.kbps,
+                    bitrate_kbps: s.bitrate,
+                    measured_kbps: s.measured_kbps,
+                    measured_fps: s.measured_fps,
+                    encode_ms: s.encode_ms,
+                    frames: s.frames,
+                    viewers,
+                    started_at: s.started_at,
+                }
+            })
+            .collect();
+        v.sort_by_key(|s| s.id);
+        v
     }
 
     pub fn last_error(&self) -> Option<String> {
@@ -170,7 +233,7 @@ impl Mirror {
     pub fn viewer_info(&self, conn: u64) -> Option<ViewerInfo> {
         let st = self.st.lock().unwrap();
         let v = st.viewers.get(&conn)?;
-        let running = st.session.as_ref().is_some_and(|s| s.running);
+        let running = v.session.and_then(|id| st.sessions.get(&id)).is_some_and(|s| s.running);
         Some(ViewerInfo {
             state: if v.request.is_some() {
                 "approval".into()
@@ -179,6 +242,8 @@ impl Mirror {
             } else {
                 "starting".into()
             },
+            mode: v.kind.mode().into(),
+            session: v.session,
             since: v.since,
             sent_fps: v.sent_fps,
             sent_kbps: v.sent_kbps,
@@ -196,23 +261,65 @@ impl Mirror {
 
     pub fn active(&self) -> bool {
         let st = self.st.lock().unwrap();
-        st.session.is_some() || !st.viewers.is_empty()
+        !st.sessions.is_empty() || !st.viewers.is_empty()
+    }
+
+    /// The KScreen output of a device's extra display and the device's pixel ratio.
+    pub fn output_of(&self, device: &str) -> Option<(String, f64)> {
+        let st = self.st.lock().unwrap();
+        st.sessions.values().find_map(|s| match &s.kind {
+            Kind::Extend { device: d, .. } if d == device => s.output.clone().map(|o| (o, s.auto_scale)),
+            _ => None,
+        })
+    }
+
+    /// The device and pixel ratio behind a KScreen output, if NEXUS made it.
+    pub fn device_of_output(&self, output: &str) -> Option<(String, f64)> {
+        let st = self.st.lock().unwrap();
+        st.sessions.values().find_map(|s| match &s.kind {
+            Kind::Extend { device, .. } if s.output.as_deref() == Some(output) => Some((device.clone(), s.auto_scale)),
+            _ => None,
+        })
+    }
+
+    /// What each device does now: (device, "mirror" | "extend", session quality).
+    pub fn device_modes(&self) -> Vec<(String, String, Quality)> {
+        let st = self.st.lock().unwrap();
+        let mut v: Vec<(String, String, Quality)> = Vec::new();
+        for x in st.viewers.values().filter(|x| x.request.is_none()) {
+            if v.iter().any(|(d, m, _)| *d == x.device && m == x.kind.mode()) {
+                continue;
+            }
+            let q = x.session.and_then(|id| st.sessions.get(&id)).map(|s| s.quality.clone()).unwrap_or_else(|| x.quality.clone());
+            v.push((x.device.clone(), x.kind.mode().into(), q));
+        }
+        v.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
+        v
     }
 
     // ----- viewers -----
 
-    /// A signed-in device asks to view the screen.
+    /// A signed-in device asks to view the screen or to become an extra display.
     pub fn request(&self, host: &Arc<Host>, j: Join, allowed_always: bool) {
         let mut st = self.st.lock().unwrap();
         if let Some(old) = st.viewers.get(&j.conn) {
             if old.request.is_some() {
                 return; // already waiting
             }
-            // Already viewing: treat as a quality change + fresh keyframe.
-            drop(st);
-            self.set_quality(j.quality);
-            self.keyframe(j.conn);
-            return;
+            if old.kind.mode() == j.kind.mode() {
+                // Already viewing: treat as a quality change + fresh keyframe.
+                let sid = old.session;
+                drop(st);
+                if let Some(id) = sid {
+                    if !j.quality.preset.is_empty() {
+                        self.set_quality(id, j.quality);
+                    }
+                }
+                self.keyframe(j.conn);
+                return;
+            }
+            // Switching between mirror and extra display: leave the old session.
+            st.viewers.remove(&j.conn);
         }
         let granted = allowed_always
             || match st.grants.get(&j.device) {
@@ -225,6 +332,8 @@ impl Mirror {
             name: j.name.clone(),
             platform: j.platform,
             address: j.address,
+            kind: j.kind,
+            session: None,
             request: None,
             tx: j.tx,
             video: j.video,
@@ -237,7 +346,7 @@ impl Mirror {
             sent_kbps: 0.0,
             dropped: 0,
             client: ClientStats::default(),
-            quality: j.quality.clone(),
+            quality: j.quality,
         };
         if !granted {
             let id = random_id(8);
@@ -264,20 +373,55 @@ impl Mirror {
             return;
         }
         st.grants.insert(j.device, None);
-        let running = st.session.is_some();
-        let change = !j.quality.preset.is_empty() && j.quality != st.quality;
-        if !running || change {
-            st.quality = j.quality.clone();
-        }
         st.viewers.insert(j.conn, v);
         drop(st);
-        // One stream for everyone: the most recent choice applies to all viewers.
-        if running && change {
-            self.set_quality(j.quality);
-        }
-        log::info!("{} started viewing the screen", j.name);
-        self.ensure_running(host);
+        self.admit(host, j.conn);
         host.changed();
+    }
+
+    /// Lets a viewer in: joins (or starts) its session.
+    fn admit(&self, host: &Arc<Host>, conn: u64) {
+        let mut st = self.st.lock().unwrap();
+        let Some(v) = st.viewers.get(&conn) else { return };
+        let kind = v.kind.clone();
+        let q = v.quality.clone();
+        let name = v.name.clone();
+        let existing = st.session_for(&kind);
+        let id = match existing {
+            Some(id) => id,
+            None => {
+                st.next_session += 1;
+                let id = st.next_session;
+                st.last_error = None;
+                st.sessions.insert(id, new_session(id, kind.clone(), q.clone()));
+                let h = host.clone();
+                tokio::spawn(async move {
+                    if let Err(e) = start(&h, id).await {
+                        log::warn!("screen session failed to start: {e}");
+                        h.mirror.fail(&h, id, &e, "start_failed").await;
+                    }
+                    h.changed();
+                });
+                id
+            }
+        };
+        if let Some(v) = st.viewers.get_mut(&conn) {
+            v.session = Some(id);
+            v.need_key = true;
+        }
+        let change = existing.is_some() && !q.preset.is_empty() && st.sessions.get(&id).is_some_and(|s| s.quality != q);
+        if let Some(s) = st.sessions.get_mut(&id) {
+            s.idle_since = None;
+            if s.running {
+                request_key(s, true);
+            }
+        }
+        drop(st);
+        log::info!("{name} joined screen session {id} ({})", kind.mode());
+        // One stream per session: the most recent choice applies to all its viewers.
+        if change {
+            self.set_quality(id, q);
+        }
     }
 
     /// The Hub's answer to a viewing request.
@@ -291,18 +435,8 @@ impl Mirror {
         match decision {
             "once" | "always" => {
                 v.request = None;
-                v.need_key = true;
-                let q = v.quality.clone();
                 st.grants.insert(device.clone(), None);
-                let running = st.session.is_some();
-                let change = !q.preset.is_empty() && q != st.quality;
-                if !running || change {
-                    st.quality = q.clone();
-                }
                 drop(st);
-                if running && change {
-                    self.set_quality(q);
-                }
                 if decision == "always" {
                     let mut s = host.store.lock().unwrap();
                     if let Some(d) = s.get_mut(&device) {
@@ -310,7 +444,7 @@ impl Mirror {
                     }
                     s.save()?;
                 }
-                self.ensure_running(host);
+                self.admit(host, r.conn);
             }
             _ => {
                 let v = st.viewers.remove(&r.conn).unwrap();
@@ -322,7 +456,7 @@ impl Mirror {
         Ok(())
     }
 
-    /// The device stopped viewing (`by_hub`: stopped from NEXUS Hub).
+    /// The device stops viewing (`reason` is sent to it, if given).
     pub fn stop_viewer(&self, conn: u64, reason: Option<&str>) -> bool {
         let mut st = self.st.lock().unwrap();
         let Some(v) = st.viewers.remove(&conn) else { return false };
@@ -373,28 +507,41 @@ impl Mirror {
         }
     }
 
+    /// The session a (let-in) viewer watches.
+    pub fn session_of(&self, conn: u64) -> Option<u64> {
+        let st = self.st.lock().unwrap();
+        st.viewers.get(&conn).filter(|v| v.request.is_none()).and_then(|v| v.session)
+    }
+
     /// A viewer's decoder needs a keyframe.
     pub fn keyframe(&self, conn: u64) {
         let mut st = self.st.lock().unwrap();
-        if let Some(v) = st.viewers.get_mut(&conn) {
-            v.need_key = true;
-        }
-        if let Some(s) = st.session.as_mut() {
+        let Some(v) = st.viewers.get_mut(&conn) else { return };
+        v.need_key = true;
+        let sid = v.session;
+        if let Some(s) = sid.and_then(|id| st.sessions.get_mut(&id)) {
             request_key(s, true);
         }
     }
 
-    // ----- session -----
+    // ----- sessions -----
 
-    /// Changes the stream's quality (shared by all viewers).
-    pub fn set_quality(&self, q: Quality) {
+    /// The shared mirror session, if one runs.
+    pub fn mirror_session(&self) -> Option<u64> {
+        self.st.lock().unwrap().session_for(&Kind::Mirror)
+    }
+
+    /// Changes a session's quality (shared by all its viewers).
+    pub fn set_quality(&self, id: u64, q: Quality) {
         let mut st = self.st.lock().unwrap();
-        st.quality = q.clone();
-        let Some(s) = st.session.as_mut() else { return };
+        let Some(s) = st.sessions.get_mut(&id) else { return };
+        s.quality = q.clone();
         let Some(p) = s.pipe.as_ref() else { return };
+        let virt = matches!(s.kind, Kind::Extend { .. });
         let t = q.target(&s.info.preset_default());
         let preset = q.preset_id(&s.info.preset_default());
-        let size = capture::output_size(s.source_size, t.height);
+        // An extra display keeps its size; only frame rate and bitrate change.
+        let size = capture::output_size(s.source_size, if virt { 0 } else { t.height });
         if size != (s.info.width, s.info.height) || t.fps != s.target.fps {
             p.caps.set_property("caps", capture::raw_caps(size.0, size.1, s.info.hardware));
             capture::set(&p.rate, "max-rate", &t.fps.to_string());
@@ -404,7 +551,7 @@ impl Mirror {
             capture::set(&p.encoder, "keyframe-period", &gop);
         }
         capture::set_bitrate(&p.encoder, &p.encoder_name, t.kbps);
-        log::info!("mirror quality → {preset}: {}×{} {} fps {} kbit/s", size.0, size.1, t.fps, t.kbps);
+        log::info!("session {id} quality → {preset}: {}×{} {} fps {} kbit/s", size.0, size.1, t.fps, t.kbps);
         s.target = t;
         s.bitrate = t.kbps;
         s.calm_ticks = 0;
@@ -416,87 +563,70 @@ impl Mirror {
         request_key(s, true);
     }
 
-    fn ensure_running(&self, host: &Arc<Host>) {
-        let mut st = self.st.lock().unwrap();
-        st.idle_since = None;
-        if let Some(s) = st.session.as_mut() {
-            if s.running {
-                request_key(s, true);
-            }
-            return;
-        }
-        st.next_session += 1;
-        let id = st.next_session;
-        st.last_error = None;
-        st.session = Some(Session {
-            id,
-            running: false,
-            pipe: None,
-            source: None,
-            source_size: (0, 0),
-            info: StreamInfo::default(),
-            target: Target::default(),
-            bitrate: 0,
-            started_at: now_ms(),
-            frames: 0,
-            tick_frames: 0,
-            tick_bytes: 0,
-            measured_fps: 0.0,
-            measured_kbps: 0.0,
-            encode_ms: 0.0,
-            seq: 0,
-            drops: 0,
-            calm_ticks: 0,
-            last_key_request: None,
-            bus_stop: Arc::new(AtomicBool::new(false)),
-        });
-        drop(st);
-        let host = host.clone();
-        tokio::spawn(async move {
-            let r = start(&host, id).await;
-            if let Err(e) = r {
-                log::warn!("mirroring failed to start: {e}");
-                host.mirror.fail(&host, id, &e, "start_failed").await;
-            }
-            host.changed();
-        });
-    }
-
-    /// Ends session `id` with an error sent to every viewer.
+    /// Ends session `id` with an error sent to every viewer of it.
     pub async fn fail(&self, host: &Arc<Host>, id: u64, message: &str, code: &str) {
         let (s, viewers) = {
             let mut st = self.st.lock().unwrap();
-            if st.session.as_ref().map(|s| s.id) != Some(id) {
-                return;
-            }
+            let Some(s) = st.sessions.remove(&id) else { return };
             st.last_error = Some(message.to_string());
-            let viewers: Vec<Viewer> = {
-                let ids: Vec<u64> = st.viewers.iter().filter(|(_, v)| v.request.is_none()).map(|(k, _)| *k).collect();
-                ids.into_iter().filter_map(|k| st.viewers.remove(&k)).collect()
-            };
-            (st.session.take(), viewers)
+            let ids: Vec<u64> = st.viewers.iter().filter(|(_, v)| v.request.is_none() && v.session == Some(id)).map(|(k, _)| *k).collect();
+            let viewers: Vec<Viewer> = ids.into_iter().filter_map(|k| st.viewers.remove(&k)).collect();
+            (s, viewers)
         };
         for v in viewers {
             send(&v.tx, HostMsg::MirrorError { code: code.into(), message: message.into() });
         }
-        if let Some(s) = s {
-            teardown(s).await;
-        }
+        teardown(s).await;
         host.changed();
     }
 
-    /// Stops everything (from the Hub, or when the service quits).
-    pub async fn stop_all(&self, reason: &str) {
+    /// Ends one session (from the Hub or a layout).
+    pub async fn stop_session(&self, id: u64, reason: &str) -> bool {
         let (s, viewers) = {
             let mut st = self.st.lock().unwrap();
-            st.requests.clear();
-            let v: Vec<Viewer> = st.viewers.drain().map(|(_, v)| v).collect();
-            (st.session.take(), v)
+            let Some(s) = st.sessions.remove(&id) else { return false };
+            let ids: Vec<u64> = st.viewers.iter().filter(|(_, v)| v.session == Some(id)).map(|(k, _)| *k).collect();
+            let viewers: Vec<Viewer> = ids.into_iter().filter_map(|k| st.viewers.remove(&k)).collect();
+            (s, viewers)
         };
         for v in viewers {
             send(&v.tx, HostMsg::MirrorStopped { reason: reason.into() });
         }
-        if let Some(s) = s {
+        teardown(s).await;
+        true
+    }
+
+    /// Stops what a device does: its views and its extra display.
+    pub async fn stop_device(&self, device: &str, reason: &str) {
+        let ids: Vec<u64> = {
+            let st = self.st.lock().unwrap();
+            st.sessions.values().filter(|s| matches!(&s.kind, Kind::Extend { device: d, .. } if d == device)).map(|s| s.id).collect()
+        };
+        for id in ids {
+            self.stop_session(id, reason).await;
+        }
+        let conns: Vec<u64> = {
+            let st = self.st.lock().unwrap();
+            st.viewers.iter().filter(|(_, v)| v.device == device).map(|(k, _)| *k).collect()
+        };
+        for c in conns {
+            self.stop_viewer(c, Some(reason));
+        }
+    }
+
+    /// Stops everything (from the Hub, or when the service quits).
+    pub async fn stop_all(&self, reason: &str) {
+        let (sessions, viewers) = {
+            let mut st = self.st.lock().unwrap();
+            st.requests.clear();
+            let v: Vec<Viewer> = st.viewers.drain().map(|(_, v)| v).collect();
+            let s: Vec<Session> = st.sessions.drain().map(|(_, s)| s).collect();
+            (s, v)
+        };
+        for v in viewers {
+            send(&v.tx, HostMsg::MirrorStopped { reason: reason.into() });
+        }
+        for s in sessions {
             teardown(s).await;
         }
     }
@@ -504,7 +634,7 @@ impl Mirror {
     /// Once a second: statistics, adaptive bitrate, timeouts, idle shutdown.
     pub async fn tick(&self, host: &Arc<Host>, adaptive: bool) {
         let mut expired: Vec<mpsc::UnboundedSender<Out>> = Vec::new();
-        let mut stop: Option<Session> = None;
+        let mut stop: Vec<Session> = Vec::new();
         let mut changed = false;
         {
             let mut st = self.st.lock().unwrap();
@@ -523,8 +653,9 @@ impl Mirror {
             }
             st.grants.retain(|_, g| g.is_none_or(|t| t > now));
 
-            let active = st.viewers.values().filter(|v| v.request.is_none()).count();
-            if let Some(s) = st.session.as_mut() {
+            let State { sessions, viewers, .. } = &mut *st;
+            let mut idle_out: Vec<u64> = Vec::new();
+            for s in sessions.values_mut() {
                 changed = true;
                 s.measured_fps = s.tick_frames as f64;
                 s.measured_kbps = (s.tick_bytes as f64 * 8.0 / 1000.0).round();
@@ -537,7 +668,7 @@ impl Mirror {
                             let floor = (s.target.kbps / 4).max(300);
                             let next = ((s.bitrate as f64 * 0.75) as u32).max(floor);
                             if next < s.bitrate {
-                                log::info!("viewers fall behind: bitrate {} → {next} kbit/s", s.bitrate);
+                                log::info!("session {}: viewers fall behind, bitrate {} → {next} kbit/s", s.id, s.bitrate);
                                 s.bitrate = next;
                                 capture::set_bitrate(&p.encoder, &p.encoder_name, next);
                             }
@@ -555,37 +686,50 @@ impl Mirror {
                     }
                 }
                 s.info.bitrate_kbps = s.bitrate;
+                // Nobody watching: stop after LINGER.
+                let watching = viewers.values().any(|v| v.request.is_none() && v.session == Some(s.id));
+                if s.running && !watching {
+                    let since = *s.idle_since.get_or_insert(now);
+                    if now.duration_since(since) >= LINGER {
+                        idle_out.push(s.id);
+                    }
+                } else {
+                    s.idle_since = None;
+                }
             }
-            let (fps, kbps, enc_ms, bitrate) =
-                st.session.as_ref().map(|s| (s.measured_fps, s.measured_kbps, s.encode_ms, s.bitrate)).unwrap_or_default();
-            for v in st.viewers.values_mut() {
+            for v in viewers.values_mut() {
                 v.sent_fps = v.tick_frames as f64;
                 v.sent_kbps = (v.tick_bytes as f64 * 8.0 / 1000.0).round();
                 v.tick_frames = 0;
                 v.tick_bytes = 0;
-                if v.request.is_none() && v.sent_info.is_some() {
-                    send(&v.tx, HostMsg::MirrorStats { fps, kbps, encode_ms: (enc_ms * 10.0).round() / 10.0, bitrate_kbps: bitrate, dropped: v.dropped });
-                }
-            }
-            if !st.viewers.is_empty() {
                 changed = true;
-            }
-            // Nobody watching: stop after LINGER.
-            if st.session.as_ref().is_some_and(|s| s.running) && active == 0 {
-                let since = *st.idle_since.get_or_insert(now);
-                if now.duration_since(since) >= LINGER {
-                    log::info!("nobody is watching; screen capture stopped");
-                    stop = st.session.take();
-                    st.idle_since = None;
+                if v.request.is_some() || v.sent_info.is_none() {
+                    continue;
                 }
-            } else {
-                st.idle_since = None;
+                if let Some(s) = v.session.and_then(|id| sessions.get(&id)) {
+                    send(
+                        &v.tx,
+                        HostMsg::MirrorStats {
+                            fps: s.measured_fps,
+                            kbps: s.measured_kbps,
+                            encode_ms: (s.encode_ms * 10.0).round() / 10.0,
+                            bitrate_kbps: s.bitrate,
+                            dropped: v.dropped,
+                        },
+                    );
+                }
+            }
+            for id in idle_out {
+                if let Some(s) = sessions.remove(&id) {
+                    log::info!("nobody is watching session {id}; it stops");
+                    stop.push(s);
+                }
             }
         }
         for tx in expired {
             send(&tx, HostMsg::MirrorError { code: "no_answer".into(), message: "Nobody answered on the computer in time.".into() });
         }
-        if let Some(s) = stop {
+        for s in stop {
             teardown(s).await;
             changed = true;
         }
@@ -598,12 +742,12 @@ impl Mirror {
 
     fn on_frame(&self, id: u64, data: &[u8], key: bool, pts_us: u64, encode_ms: Option<f64>, sink: &gst_app::AppSink) {
         let mut st = self.st.lock().unwrap();
-        let State { session, viewers, .. } = &mut *st;
-        let Some(s) = session.as_mut().filter(|s| s.id == id) else { return };
+        let State { sessions, viewers, .. } = &mut *st;
+        let Some(s) = sessions.get_mut(&id) else { return };
         if key {
             if let Some(c) = capture::codec_string(data) {
                 if c != s.info.codec {
-                    log::info!("stream format {c} {}×{}", s.info.width, s.info.height);
+                    log::info!("session {id} format {c} {}×{}", s.info.width, s.info.height);
                     s.info.codec = c;
                 }
             }
@@ -627,7 +771,7 @@ impl Mirror {
         let frame = Bytes::from(buf);
         let mut want_key = false;
         for v in viewers.values_mut() {
-            if v.request.is_some() {
+            if v.request.is_some() || v.session != Some(id) {
                 continue;
             }
             if v.need_key && !key {
@@ -677,6 +821,36 @@ impl StreamInfo {
     }
 }
 
+fn new_session(id: u64, kind: Kind, quality: Quality) -> Session {
+    Session {
+        id,
+        kind,
+        quality,
+        running: false,
+        pipe: None,
+        source: None,
+        source_size: (0, 0),
+        output: None,
+        auto_scale: 1.0,
+        info: StreamInfo::default(),
+        target: Target::default(),
+        bitrate: 0,
+        started_at: now_ms(),
+        frames: 0,
+        tick_frames: 0,
+        tick_bytes: 0,
+        measured_fps: 0.0,
+        measured_kbps: 0.0,
+        encode_ms: 0.0,
+        seq: 0,
+        drops: 0,
+        calm_ticks: 0,
+        last_key_request: None,
+        idle_since: None,
+        bus_stop: Arc::new(AtomicBool::new(false)),
+    }
+}
+
 /// Rate-limits keyframe requests (one per 500 ms). With `now`, sends it itself.
 fn request_key(s: &mut Session, now: bool) -> bool {
     let ok = s.last_key_request.is_none_or(|t| t.elapsed() >= Duration::from_millis(500));
@@ -698,6 +872,7 @@ fn request_info(st: &State, id: &str, r: &Request) -> Option<ViewRequestInfo> {
     let v = st.viewers.get(&r.conn)?;
     Some(ViewRequestInfo {
         id: id.into(),
+        mode: v.kind.mode().into(),
         conn: r.conn,
         device: v.device.clone(),
         name: v.name.clone(),
@@ -719,7 +894,7 @@ async fn teardown(mut s: Session) {
     if let Some(Source::Portal(p)) = s.source.take() {
         p.close().await;
     }
-    log::info!("screen capture stopped");
+    log::info!("screen session {} ({}) stopped", s.id, s.kind.mode());
 }
 
 /// Opens the source, builds the pipeline and starts it.
@@ -727,36 +902,66 @@ async fn start(host: &Arc<Host>, id: u64) -> Result<(), String> {
     let cfg = host.config().stream;
     let pref = cfg.encoder.clone();
     let enc = tokio::task::spawn_blocking(move || capture::pick_encoder(&pref)).await.map_err(|e| e.to_string())??;
+    let kind = host.mirror.st.lock().unwrap().sessions.get(&id).map(|s| s.kind.clone()).ok_or("session gone")?;
+    let virt = matches!(kind, Kind::Extend { .. });
+    let want_size = match &kind {
+        Kind::Extend { size, .. } if size.0 >= 320 && size.1 >= 240 => Some((size.0 & !1, size.1 & !1)),
+        _ => None,
+    };
+    let mut output = None;
     let source = if capture::test_source() {
         log::warn!("NEXUS_VD_TEST_SOURCE is set: streaming a test pattern instead of the screen");
-        Source::Test
+        if virt {
+            // Tests name an output for the placement code to work on.
+            output = std::env::var("NEXUS_VD_TEST_OUTPUT").ok().filter(|s| !s.is_empty());
+        }
+        Source::Test(want_size.unwrap_or((1920, 1080)))
     } else {
-        let remembered = capture::has_token(&host.data_dir);
-        let msg = if remembered {
-            "Starting screen capture…"
-        } else {
-            "Choose a screen in the screen-sharing dialog on the computer."
+        let remembered = capture::has_token(&host.data_dir, virt);
+        let msg = match (virt, remembered) {
+            (_, true) => "Starting…",
+            (false, false) => "Choose a screen in the screen-sharing dialog on the computer.",
+            (true, false) => "On the computer, choose \"Share virtual screen\" in the screen-sharing dialog.",
         };
         {
             let st = host.mirror.st.lock().unwrap();
-            for v in st.viewers.values().filter(|v| v.request.is_none()) {
+            for v in st.viewers.values().filter(|v| v.request.is_none() && v.session == Some(id)) {
                 send(&v.tx, HostMsg::MirrorWait { stage: "screen".into(), message: msg.into() });
             }
         }
-        let p = tokio::time::timeout(PORTAL_TIMEOUT, capture::open_portal(&host.data_dir))
+        let _guard = host.mirror.portal_lock.lock().await;
+        let before = if virt { tokio::task::spawn_blocking(display::output_names).await.unwrap_or_default() } else { vec![] };
+        let p = tokio::time::timeout(PORTAL_TIMEOUT, capture::open_portal(&host.data_dir, virt))
             .await
-            .map_err(|_| "Nobody chose a screen on the computer in time.".to_string())??;
+            .map_err(|_| "Nobody answered the screen-sharing dialog on the computer in time.".to_string())??;
+        if virt {
+            output = tokio::task::spawn_blocking(move || display::find_new_virtual(&before)).await.unwrap_or(None);
+            log::info!("virtual output: {output:?}");
+        }
         Source::Portal(p)
     };
 
     let default = cfg.preset.clone();
-    let src_size = source.size();
+    // On Plasma 6.8+ KWin sizes the virtual output to what the stream asks for; before
+    // that it is always 1920×1080 and the picture is scaled to fit the device.
+    let ask = if virt && matches!(source, Source::Portal(_)) && super::platform::plasma_version().is_some_and(|v| v >= (6, 8)) {
+        want_size
+    } else {
+        None
+    };
+    let src_size = ask.unwrap_or_else(|| source.size());
+    // Before Plasma 6.8 the output is 1920×1080 whatever the device is, so the device's
+    // pixel ratio would make it tiny.
+    let auto_scale = match &kind {
+        Kind::Extend { scale, .. } if ask.is_some() || matches!(source, Source::Test(_)) => *scale,
+        _ => 1.0,
+    };
     let prepared = {
         let mut st = host.mirror.st.lock().unwrap();
-        let quality = st.quality.clone();
-        st.session.as_mut().filter(|s| s.id == id).map(|s| {
+        st.sessions.get_mut(&id).map(|s| {
+            let quality = s.quality.clone();
             let t = quality.target(&default);
-            let size = capture::output_size(src_size, t.height);
+            let size = capture::output_size(src_size, if virt { 0 } else { t.height });
             s.info = StreamInfo {
                 codec: String::new(),
                 width: size.0,
@@ -768,10 +973,13 @@ async fn start(host: &Arc<Host>, id: u64) -> Result<(), String> {
                 hardware: enc.hardware,
                 source: source.label(),
                 source_kind: source.kind().into(),
+                mode: s.kind.mode().into(),
             };
             s.source_size = src_size;
             s.target = t;
             s.bitrate = t.kbps;
+            s.output = output.clone();
+            s.auto_scale = auto_scale;
             (t, size, s.bus_stop.clone())
         })
     };
@@ -782,7 +990,7 @@ async fn start(host: &Arc<Host>, id: u64) -> Result<(), String> {
         }
         return Ok(());
     };
-    let pipe = capture::build(&source, &enc, size, t)?;
+    let pipe = capture::build(&source, &enc, size, t, ask)?;
     // Capture → encoded time: at the encoder's input, the frame's age (running time now
     // minus its capture timestamp); at its output (frames come out in order, no
     // B-frames), plus the time spent inside the encoder.
@@ -831,7 +1039,7 @@ async fn start(host: &Arc<Host>, id: u64) -> Result<(), String> {
     let bus = pipe.pipeline.bus().ok_or("no bus")?;
     let rt = tokio::runtime::Handle::current();
     let weak2 = Arc::downgrade(host);
-    let kind = source.kind();
+    let kind_s = source.kind();
     let stop_bus = stop.clone();
     std::thread::Builder::new()
         .name("nvd-bus".into())
@@ -841,7 +1049,7 @@ async fn start(host: &Arc<Host>, id: u64) -> Result<(), String> {
                 let end = match msg.view() {
                     gst::MessageView::Error(e) => {
                         log::warn!("pipeline error: {} ({:?})", e.error(), e.debug());
-                        Some(if kind == "portal" && e.src().is_some_and(|s| s.name().starts_with("pipewiresrc")) {
+                        Some(if kind_s == "portal" && e.src().is_some_and(|s| s.name().starts_with("pipewiresrc")) {
                             "Screen sharing was stopped on the computer.".to_string()
                         } else {
                             format!("Video pipeline error: {}", e.error())
@@ -861,7 +1069,8 @@ async fn start(host: &Arc<Host>, id: u64) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     pipe.pipeline.set_state(gst::State::Playing).map_err(|_| "The video pipeline couldn't start.".to_string())?;
     log::info!(
-        "screen capture started: {} → {}×{} {} fps {} kbit/s with {}",
+        "session {id} ({}) started: {} → {}×{} {} fps {} kbit/s with {}",
+        kind.mode(),
         source.label(),
         size.0,
         size.1,
@@ -871,7 +1080,7 @@ async fn start(host: &Arc<Host>, id: u64) -> Result<(), String> {
     );
     let leftover = {
         let mut st = host.mirror.st.lock().unwrap();
-        match st.session.as_mut().filter(|s| s.id == id) {
+        match st.sessions.get_mut(&id) {
             Some(s) => {
                 s.pipe = Some(pipe);
                 s.source = Some(source);
@@ -887,6 +1096,15 @@ async fn start(host: &Arc<Host>, id: u64) -> Result<(), String> {
         let _ = pipe.pipeline.set_state(gst::State::Null);
         if let Source::Portal(p) = source {
             p.close().await;
+        }
+        return Ok(());
+    }
+    // Put the new extra display where this device goes.
+    if let (Kind::Extend { device, .. }, Some(out)) = (&kind, output) {
+        let placement: Placement = host.store.lock().unwrap().get(device).map(|d| d.placement.clone()).unwrap_or_default();
+        let r = tokio::task::spawn_blocking(move || display::place(&out, &placement, auto_scale)).await.map_err(|e| e.to_string())?;
+        if let Err(e) = r {
+            log::warn!("couldn't place the extra display: {e}");
         }
     }
     Ok(())

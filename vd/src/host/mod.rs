@@ -3,6 +3,7 @@
 
 pub mod capture;
 pub mod control;
+pub mod display;
 pub mod mdns;
 pub mod mirror;
 pub mod net;
@@ -13,7 +14,8 @@ pub mod store;
 pub mod tls;
 
 use crate::proto::{
-    ConnectionInfo, DeviceInfo, Event, HostConfig, HostInfo, HostMsg, MdnsState, PairRequestInfo, PairingInfo, Status,
+    ConnectionInfo, DeviceInfo, Event, HostConfig, HostInfo, HostMsg, Layout, LayoutEntry, MdnsState, PairRequestInfo,
+    PairingInfo, Placement, Status,
 };
 use std::collections::HashMap;
 use std::net::IpAddr;
@@ -75,6 +77,7 @@ pub struct Host {
     pub ca: tls::Ca,
     pub resolver: Arc<tls::Resolver>,
     pub store: Mutex<store::Store>,
+    pub layouts: Mutex<store::Layouts>,
     pub pairing: Mutex<pairing::Pairing>,
     pub conns: Mutex<HashMap<u64, Conn>>,
     pub cfg: Mutex<Option<HostConfig>>,
@@ -95,6 +98,7 @@ impl Host {
         let hostname = system_host_name();
         let ca = tls::Ca::load_or_create(&data_dir, &hostname)?;
         let store = store::Store::open(&data_dir)?;
+        let layouts = store::Layouts::open(&data_dir)?;
         let ips = cert_ips();
         let first = ca.issue_server(&ips, &cert_names(&hostname))?;
         let (events, _) = broadcast::channel(64);
@@ -103,6 +107,7 @@ impl Host {
             resolver: Arc::new(tls::Resolver(std::sync::RwLock::new(first))),
             ca,
             store: Mutex::new(store),
+            layouts: Mutex::new(layouts),
             pairing: Mutex::new(pairing::Pairing::default()),
             conns: Mutex::new(HashMap::new()),
             cfg: Mutex::new(None),
@@ -204,6 +209,8 @@ impl Host {
                     caps: d.caps.clone(),
                     online: conns.iter().any(|c| c.device.as_deref() == Some(d.id.as_str()) && c.state == "authenticated"),
                     allow_view: d.allow_view,
+                    placement: d.placement.clone(),
+                    display: self.mirror.output_of(&d.id).map(|(o, _)| o),
                 })
                 .collect();
             (s.host_id.clone(), devices)
@@ -216,6 +223,10 @@ impl Host {
             (code, r)
         };
         let pairing = code.map(|(c, e)| self.pairing_info(&c, e));
+        let (layouts, active_layout) = {
+            let l = self.layouts.lock().unwrap();
+            (l.layouts.clone(), l.active.clone())
+        };
         let mdns = {
             let m = self.mdns.lock().unwrap();
             MdnsState { active: m.active(), host_name: self.mdns_name(), error: m.error.clone() }
@@ -238,10 +249,14 @@ impl Host {
             connections: conns,
             pairing,
             requests,
-            mirror: self.mirror.info(),
+            sessions: self.mirror.sessions(),
             mirror_error: self.mirror.last_error(),
             view_requests: self.mirror.requests(),
-            source_remembered: capture::has_token(&self.data_dir),
+            source_remembered: capture::has_token(&self.data_dir, false),
+            virtual_remembered: capture::has_token(&self.data_dir, true),
+            plasma: platform::plasma_version().map(|(a, b)| format!("{a}.{b}")),
+            layouts,
+            active_layout,
         }
     }
 
@@ -255,6 +270,178 @@ impl Host {
         }
         self.changed();
         Ok(())
+    }
+
+    /// Where a device's extra display goes. Moves it at once if it is showing.
+    pub async fn device_placement(&self, id: &str, p: Placement) -> Result<(), String> {
+        let p = clean_placement(p)?;
+        {
+            let mut s = self.store.lock().unwrap();
+            let d = s.get_mut(id).ok_or("No such device.")?;
+            d.placement = p.clone();
+            s.save()?;
+        }
+        if let Some((out, scale)) = self.mirror.output_of(id) {
+            tokio::task::spawn_blocking(move || display::place(&out, &p, scale)).await.map_err(|e| e.to_string())??;
+        }
+        self.changed();
+        Ok(())
+    }
+
+    /// Moves an extra display NEXUS made (by its output name) and remembers the place
+    /// for its device.
+    pub async fn display_place(&self, output: &str, p: Placement) -> Result<(), String> {
+        let (device, _) = self.mirror.device_of_output(output).ok_or("That display isn't one NEXUS made.")?;
+        self.device_placement(&device, p).await
+    }
+
+    // ----- layouts -----
+
+    /// Saves a layout. Without entries, saves what runs now.
+    pub fn layout_save(&self, name: &str, entries: Option<Vec<LayoutEntry>>) -> Result<Layout, String> {
+        let name = clean_name(name);
+        if name.is_empty() {
+            return Err("Give the layout a name.".into());
+        }
+        let entries = match entries {
+            Some(e) => e,
+            None => {
+                let s = self.store.lock().unwrap();
+                self.mirror
+                    .device_modes()
+                    .into_iter()
+                    .map(|(device, mode, quality)| LayoutEntry {
+                        placement: s.get(&device).map(|d| d.placement.clone()).unwrap_or_default(),
+                        device,
+                        mode,
+                        quality,
+                    })
+                    .collect()
+            }
+        };
+        let mut seen = std::collections::HashSet::new();
+        let mut clean = Vec::new();
+        {
+            let s = self.store.lock().unwrap();
+            for mut e in entries {
+                if s.get(&e.device).is_none() || !seen.insert(e.device.clone()) {
+                    continue;
+                }
+                if e.mode != "extend" {
+                    e.mode = "mirror".into();
+                }
+                e.placement = clean_placement(e.placement)?;
+                clean.push(e);
+            }
+        }
+        if clean.is_empty() {
+            return Err("A layout needs at least one paired device. Start a device first, or pick devices.".into());
+        }
+        let layout = Layout { id: random_id(6), name, entries: clean, created_at: now_ms() };
+        {
+            let mut l = self.layouts.lock().unwrap();
+            l.layouts.push(layout.clone());
+            l.save()?;
+        }
+        self.changed();
+        Ok(layout)
+    }
+
+    pub fn layout_rename(&self, id: &str, name: &str) -> Result<(), String> {
+        let name = clean_name(name);
+        if name.is_empty() {
+            return Err("Give the layout a name.".into());
+        }
+        let mut l = self.layouts.lock().unwrap();
+        l.layouts.iter_mut().find(|x| x.id == id).ok_or("No such layout.")?.name = name;
+        l.save()?;
+        drop(l);
+        self.changed();
+        Ok(())
+    }
+
+    pub fn layout_delete(&self, id: &str) -> Result<(), String> {
+        let mut l = self.layouts.lock().unwrap();
+        let n = l.layouts.len();
+        l.layouts.retain(|x| x.id != id);
+        if n == l.layouts.len() {
+            return Err("No such layout.".into());
+        }
+        if l.active.as_deref() == Some(id) {
+            l.active = None;
+        }
+        l.save()?;
+        drop(l);
+        self.changed();
+        Ok(())
+    }
+
+    /// Makes a layout the active one: devices outside it stop, devices in it start now
+    /// (if connected) or as soon as they connect. Returns how many started now.
+    pub async fn layout_apply(&self, id: &str) -> Result<usize, String> {
+        let layout = {
+            let mut l = self.layouts.lock().unwrap();
+            let layout = l.get(id).cloned().ok_or("No such layout.")?;
+            l.active = Some(id.to_string());
+            l.save()?;
+            layout
+        };
+        {
+            let mut s = self.store.lock().unwrap();
+            for e in layout.entries.iter().filter(|e| e.mode == "extend") {
+                if let Some(d) = s.get_mut(&e.device) {
+                    d.placement = e.placement.clone();
+                }
+            }
+            s.save()?;
+        }
+        let reason = format!("Layout \"{}\" was applied on the computer.", layout.name);
+        for (device, mode, _) in self.mirror.device_modes() {
+            let keep = layout.entries.iter().any(|e| e.device == device && e.mode == mode);
+            if !keep {
+                self.mirror.stop_device(&device, &reason).await;
+            }
+        }
+        let mut started = 0;
+        for e in &layout.entries {
+            if self.start_device(&e.device, e) {
+                started += 1;
+            }
+        }
+        log::info!("layout {} applied ({started} device(s) online)", layout.name);
+        self.changed();
+        Ok(started)
+    }
+
+    /// Stops the active layout and what it started.
+    pub async fn layout_stop(&self) -> Result<(), String> {
+        let layout = {
+            let mut l = self.layouts.lock().unwrap();
+            let Some(id) = l.active.take() else { return Ok(()) };
+            l.save()?;
+            l.get(&id).cloned()
+        };
+        if let Some(layout) = layout {
+            let reason = format!("Layout \"{}\" was stopped on the computer.", layout.name);
+            for e in &layout.entries {
+                self.mirror.stop_device(&e.device, &reason).await;
+            }
+        }
+        self.changed();
+        Ok(())
+    }
+
+    /// Asks a connected device to start as the layout says. False if it isn't online.
+    pub fn start_device(&self, device: &str, e: &LayoutEntry) -> bool {
+        let conns = self.conns.lock().unwrap();
+        let mut sent = false;
+        for c in conns.values() {
+            if c.info.device.as_deref() == Some(device) && c.info.state == "authenticated" {
+                let _ = c.tx.send(Out::Msg(HostMsg::Start { mode: e.mode.clone(), quality: e.quality.clone() }));
+                sent = true;
+            }
+        }
+        sent
     }
 
     fn pairing_info(&self, code: &str, expires_ms: i64) -> PairingInfo {
@@ -346,6 +533,7 @@ impl Host {
                 last_address: req.address.to_string(),
                 caps: req.caps.clone(),
                 allow_view: false,
+                placement: Placement::default(),
             });
             s.save()?;
         }
@@ -502,6 +690,17 @@ pub fn mdns_label(hostname: &str) -> String {
         s = "linux".into();
     }
     format!("{s}-nexus.local")
+}
+
+fn clean_placement(mut p: Placement) -> Result<Placement, String> {
+    if !["right", "left", "above", "below"].contains(&p.side.as_str()) {
+        return Err("Place it right, left, above or below.".into());
+    }
+    p.relative_to = p.relative_to.chars().filter(|c| c.is_ascii_graphic()).take(64).collect();
+    if !(p.scale == 0.0 || (0.5..=4.0).contains(&p.scale)) {
+        return Err("Use a scale from 50% to 400%.".into());
+    }
+    Ok(p)
 }
 
 /// Trims a name a device or the user gave: no control characters, at most 60 chars.

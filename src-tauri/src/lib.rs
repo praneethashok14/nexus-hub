@@ -372,6 +372,14 @@ pub fn run() {
             vd::commands::vd_mirror_quality,
             vd::commands::vd_mirror_forget_source,
             vd::commands::vd_encoders,
+            vd::commands::vd_session_stop,
+            vd::commands::vd_device_placement,
+            vd::commands::vd_display_place,
+            vd::commands::vd_layout_save,
+            vd::commands::vd_layout_apply,
+            vd::commands::vd_layout_stop,
+            vd::commands::vd_layout_delete,
+            vd::commands::vd_layout_rename,
         ])
         .build(tauri::generate_context!())
         .expect("error while running NEXUS")

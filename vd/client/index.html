@@ -69,8 +69,8 @@
         </div>
       </div>
       <div class="card" id="mirror-card">
-        <h3>Show the computer's screen</h3>
-        <p class="muted small" id="mirror-intro">Mirrors the computer's screen on this device. You can watch, but not control it yet: touch, mouse and keyboard come in a later NEXUS update.</p>
+        <h3>Use with the computer</h3>
+        <p class="muted small" id="mirror-intro"><b>Show screen</b> mirrors one of the computer's screens. <b>Use as extra display</b> makes this device a new screen of the computer, next to the others: move windows onto it like onto a second monitor. You can watch, but not control it yet: touch, mouse and keyboard come in a later NEXUS update.</p>
         <label class="field"><span>Quality</span>
           <select id="mirror-quality">
             <option value="">Computer's default</option>
@@ -90,7 +90,11 @@
         </div>
         <p class="error small" id="mirror-error" hidden></p>
         <p class="muted small" id="mirror-wait" hidden></p>
-        <button class="primary" id="btn-mirror">Show screen</button>
+        <div class="row wrap">
+          <button class="primary" id="btn-mirror">Show screen</button>
+          <button id="btn-extend">Use as extra display</button>
+        </div>
+        <p class="muted small" id="extend-note" hidden></p>
       </div>
       <div class="card">
         <h3>What this device reported</h3>

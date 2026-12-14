@@ -2,6 +2,7 @@
 //! (folder 0700, files 0600). Device secrets are never stored, only their SHA-256.
 
 use serde::{Deserialize, Serialize};
+use crate::proto::{Layout, LayoutEntry};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
@@ -22,6 +23,9 @@ pub struct Device {
     /// May view the screen without asking each time.
     #[serde(default)]
     pub allow_view: bool,
+    /// Where it goes as an extra display.
+    #[serde(default)]
+    pub placement: crate::proto::Placement,
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -94,6 +98,47 @@ pub fn ct_eq(a: &[u8], b: &[u8]) -> bool {
     a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
+#[derive(Serialize, Deserialize, Default)]
+struct LayoutFile {
+    layouts: Vec<Layout>,
+    active: Option<String>,
+}
+
+/// Saved layouts, in `layouts.json`.
+pub struct Layouts {
+    path: PathBuf,
+    pub layouts: Vec<Layout>,
+    pub active: Option<String>,
+}
+
+impl Layouts {
+    pub fn open(dir: &Path) -> Result<Layouts, String> {
+        let path = dir.join("layouts.json");
+        let f: LayoutFile = match std::fs::read(&path) {
+            Ok(b) => serde_json::from_slice(&b).map_err(|e| format!("{}: {e}", path.display()))?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => LayoutFile::default(),
+            Err(e) => return Err(format!("{}: {e}", path.display())),
+        };
+        Ok(Layouts { path, layouts: f.layouts, active: f.active })
+    }
+
+    pub fn save(&self) -> Result<(), String> {
+        let f = LayoutFile { layouts: self.layouts.clone(), active: self.active.clone() };
+        let json = serde_json::to_vec_pretty(&f).map_err(|e| e.to_string())?;
+        write_private(&self.path, &json)
+    }
+
+    pub fn get(&self, id: &str) -> Option<&Layout> {
+        self.layouts.iter().find(|l| l.id == id)
+    }
+
+    /// The active layout's entry for a device.
+    pub fn active_entry(&self, device: &str) -> Option<LayoutEntry> {
+        let l = self.get(self.active.as_deref()?)?;
+        l.entries.iter().find(|e| e.device == device).cloned()
+    }
+}
+
 /// Writes a file readable only by this user, replacing it atomically.
 pub fn write_private(path: &Path, data: &[u8]) -> Result<(), String> {
     use std::io::Write;
@@ -138,6 +183,7 @@ mod tests {
             last_address: "192.168.1.9".into(),
             caps: Value::Null,
             allow_view: false,
+            placement: Default::default(),
         });
         s.save().unwrap();
         let s = Store::open(&dir).unwrap();

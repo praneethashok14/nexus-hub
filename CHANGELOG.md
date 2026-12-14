@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.4.0 (2026-12-14)
+
+**Virtual Desktop, parts 3 and 4: extra displays and layouts.** A paired phone, tablet or
+computer can now be a real extra screen of this computer, and setups can be saved.
+
+- On the device, press **Use as extra display**. KWin adds a new virtual screen for it, NEXUS
+  places it next to your monitors and streams it to the device; move windows onto it like
+  onto a second monitor. The first time, KDE's dialog asks: choose **Share virtual screen**.
+- On Plasma 6.8 or newer the new screen has the device's own size and pixel density. Before
+  6.8 KWin makes it 1920×1080 and the device shows it letterboxed.
+- **Displays** tab: click a device's display to put it right, left, above or below any
+  screen and set its scale; NEXUS remembers the place for next time. Devices tab has the
+  same setting per device.
+- Several devices at once: one can show the screen while others are extra displays. Each
+  extra display has its own stream and quality.
+- **Sessions** tab: one card per session with live numbers, quality and Stop / Remove
+  display.
+- **Layouts** tab: save what runs now or build a layout (which device shows the screen,
+  which is an extra display, quality). Applying one starts its connected devices and stops
+  the rest; while it is active, its devices start by themselves when they connect.
+- Using this computer from the device (touch, mouse, keyboard) is still not built.
+
 ## 1.3.0 (2026-12-14)
 
 **Virtual Desktop, part 2: screen mirroring.** A paired phone, tablet or computer can now

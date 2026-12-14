@@ -55,6 +55,20 @@ fn parse_version(s: &str) -> Option<(u32, u32)> {
     Some((it.next()??, it.next().flatten().unwrap_or(0)))
 }
 
+/// The Plasma (KWin) version, checked once. NEXUS Shell runs KWin without plasmashell,
+/// so KWin's own version comes first.
+pub fn plasma_version() -> Option<(u32, u32)> {
+    static V: std::sync::OnceLock<Option<(u32, u32)>> = std::sync::OnceLock::new();
+    *V.get_or_init(|| {
+        if let Ok(v) = std::env::var("NEXUS_VD_PLASMA_VERSION") {
+            return parse_version(&v);
+        }
+        ["kwin_wayland", "plasmashell"]
+            .iter()
+            .find_map(|c| run(c, &["--version"], Duration::from_secs(4)).as_deref().and_then(parse_version))
+    })
+}
+
 pub fn checks(port: u16) -> Vec<Check> {
     let mut out = Vec::new();
     let env = |k: &str| std::env::var(k).unwrap_or_default();
@@ -65,7 +79,7 @@ pub fn checks(port: u16) -> Vec<Check> {
     out.push(match (session.as_str(), wayland.is_empty()) {
         (_, false) => check("session", "Wayland session", "ok", format!("The host service sees the Wayland display {wayland}.")),
         ("x11", _) => check("session", "Wayland session", "warn", "This is an X11 session. Virtual Desktop is built for Plasma on Wayland."),
-        _ => check("session", "Wayland session", "warn", "The host service doesn't see WAYLAND_DISPLAY. Screen capture and virtual displays (later phases) need it; log out and in once after installing."),
+        _ => check("session", "Wayland session", "warn", "The host service doesn't see WAYLAND_DISPLAY. Screen capture and virtual displays need it; log out and in once after installing."),
     });
 
     // Desktop / Plasma version
