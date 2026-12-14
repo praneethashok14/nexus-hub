@@ -366,6 +366,12 @@ pub fn run() {
             vd::commands::vd_device_revoke,
             vd::commands::vd_device_disconnect,
             vd::commands::vd_restart,
+            vd::commands::vd_view_decide,
+            vd::commands::vd_device_allow_view,
+            vd::commands::vd_mirror_stop,
+            vd::commands::vd_mirror_quality,
+            vd::commands::vd_mirror_forget_source,
+            vd::commands::vd_encoders,
         ])
         .build(tauri::generate_context!())
         .expect("error while running NEXUS")

@@ -19,6 +19,9 @@ pub struct Device {
     pub last_address: String,
     #[serde(default)]
     pub caps: Value,
+    /// May view the screen without asking each time.
+    #[serde(default)]
+    pub allow_view: bool,
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -134,6 +137,7 @@ mod tests {
             last_seen: 1,
             last_address: "192.168.1.9".into(),
             caps: Value::Null,
+            allow_view: false,
         });
         s.save().unwrap();
         let s = Store::open(&dir).unwrap();

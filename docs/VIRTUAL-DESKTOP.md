@@ -125,7 +125,10 @@ which NVD stores per session.
 
 (Sources: [caniuse VideoDecoder](https://caniuse.com/mdn-api_videodecoder).)
 
-**Decision:** H.264 is the baseline every client can decode in hardware. Transport:
+**Decision as built in 1.3.0** (changed from the plan below after building): H.264 over the
+existing WSS connection, decoded with WebCodecs and drawn on a canvas. See 3.3.1.
+
+**Original plan:** H.264 is the baseline every client can decode in hardware. Transport:
 **WebRTC** (UDP, congestion control, jitter buffer, works on every target browser).
 Encoding with GStreamer (`pipewiresrc` → `vah264enc`/`vaapih264enc` on AMD/Intel,
 `nvh264enc` on NVIDIA, `x264enc` software fallback) and `webrtcbin`, driven from the
@@ -134,6 +137,39 @@ codec per client (HEVC/AV1 only when both sides report support). Statistics come
 WebRTC `getStats()` on the client and encoder timestamps on the host; nothing is shown
 that wasn't measured. Fallback if WebRTC turns out unreliable on a network: H.264 over
 the existing WSS connection decoded with WebCodecs.
+
+#### 3.3.1 What 1.3.0 does
+
+- Capture: `ashpd` ScreenCast (`MONITOR`, cursor embedded, `persist_mode=2`, restore token
+  in `~/.local/share/nexus/vd/screencast.token`), registered as the Hub's app id so the KDE
+  dialog names NEXUS. One capture is shared by every viewing device.
+- Pipeline (in the service, gstreamer-rs): `pipewiresrc (keepalive 1 s) → videoscale →
+  videoconvert → videorate (drop-only, max fps) → caps → leaky queue → encoder → h264parse
+  (SPS/PPS before every keyframe) → appsink`. Encoders tried in order vah264enc,
+  vah264lpenc, nvh264enc, vaapih264enc, then x264enc (zerolatency, ultrafast, no
+  B-frames) and openh264enc; each one is test-encoded once before use.
+- Transport: one binary WebSocket message per access unit, 14-byte header (type, keyframe
+  flag, sequence, capture time). `mirror_started` announces size/codec before the first
+  frame and whenever it changes. The browser converts to avcC + length-prefixed NAL units,
+  which every WebCodecs implementation accepts.
+- Why not WebRTC yet: `webrtcbin` needs ICE/DTLS/SRTP plumbing and a signalling path for
+  little gain on a LAN, while WSS + WebCodecs works on every target (Safari 16.4+, Chrome
+  94+, Firefox 130+) and reuses the paired, encrypted connection. The cost is TCP
+  head-of-line blocking: a lost packet delays the frames behind it. NEXUS counters that
+  with a 6-frame queue per viewer: when it is full the host skips to the next keyframe
+  (and asks the encoder for one), and adaptive quality lowers the bitrate 25% per 2 s
+  while that happens and raises it 15% after 8 calm seconds. WebRTC stays an option for
+  Wi-Fi with heavy loss and for Phase 6.
+- Approval: `mirror_start` from a device without "Always allow" creates a request shown in
+  the Hub (90 s). "Allow" grants the device while connected and for 2 minutes after it
+  drops, so reconnects resume without asking.
+- Statistics (all measured): host fps and kbit/s per second, capture → encoded time
+  (frame age at the encoder input plus time inside the encoder), per viewer frames/bytes
+  sent and frames skipped; device fps, arrival → decoded and arrival → drawn time, frames
+  skipped. The client's latency figure is labelled an estimate (encode + half RTT +
+  decode/draw).
+- Test hook: `NEXUS_VD_TEST_SOURCE=1` streams GStreamer's test pattern instead of the
+  screen; every place that shows the source says so.
 
 ### 3.4 Input (Phase 3)
 
@@ -223,7 +259,7 @@ where exposed). The Hub labels them "reported by the device".
 |---|---|---|
 | 0 | Inspection, research, this plan | done |
 | 1 | Hub section, overview, host service + local API, mDNS, QR pairing, PWA, devices (rename/revoke/disconnect), real RTT, display list, readiness checks | built in 1.2.0 |
-| 2 | Portal capture → GStreamer H.264 → WebRTC, quality presets, real stats, reconnection | not started |
+| 2 | Portal capture → GStreamer H.264 → WSS + WebCodecs, quality presets, adaptive bitrate, real stats, reconnection, viewing approval | built in 1.3.0 |
 | 3 | RemoteDesktop portal + libei input, per-device input permission, coordinate mapping | not started |
 | 4 | Virtual outputs (portal `VIRTUAL` / zkde_screencast), arrangement editor | not started |
 | 5 | Several clients and displays, saved layouts, session management | not started |

@@ -106,9 +106,10 @@ in Nexus Search, the share button on a Shelf item, Dolphin's right-click
 with this one. Turn it on, press *Add device* and scan the QR code with the device's
 camera; then allow the device in NEXUS (both screens show the same number). Paired devices
 connect from the browser, and can install the page as an app once they trust NEXUS's
-certificate (the page shows how). This release covers pairing, device management and live
-connection status. Screen mirroring, controlling the computer from the device, and
-devices as extra displays come next; the plan is in
+certificate (the page shows how). A paired device can show this computer's screen: press
+*Show screen* on it and allow it in NEXUS (KDE asks once which screen to share). Pick a
+quality preset on the device; Sessions in NEXUS shows live statistics. Controlling the
+computer from the device, and devices as extra displays, come next; the plan is in
 [`docs/VIRTUAL-DESKTOP.md`](docs/VIRTUAL-DESKTOP.md). If devices can't connect, allow the
 port: `sudo ufw allow 53318/tcp`.
 

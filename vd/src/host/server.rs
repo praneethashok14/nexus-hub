@@ -1,6 +1,7 @@
 //! HTTPS + WSS server for remote devices: serves the PWA, the CA certificate, and the
 //! client protocol on `/ws`. Only local-network addresses are accepted.
 
+use super::mirror::{Join, Video, VIEWER_QUEUE};
 use super::{clean_name, now_ms, pairing, Conn, Host, Out};
 use crate::proto::{ClientMsg, ConnectionInfo, Features, HostMsg, PROTO_VERSION};
 use futures_util::{SinkExt, StreamExt};
@@ -20,6 +21,8 @@ use tokio_tungstenite::WebSocketStream;
 const MAX_TEXT: usize = 32 * 1024;
 const MAX_CAPS: usize = 8 * 1024;
 const IDLE_LIMIT: Duration = Duration::from_secs(20);
+/// Longest wait for one video frame to go out before the connection is given up.
+const SEND_LIMIT: Duration = Duration::from_secs(8);
 
 struct Asset {
     path: &'static str,
@@ -32,6 +35,7 @@ const ASSETS: &[Asset] = &[
     Asset { path: "/index.html", mime: "text/html; charset=utf-8", body: include_bytes!("../../client/index.html") },
     Asset { path: "/app.js", mime: "text/javascript; charset=utf-8", body: include_bytes!("../../client/app.js") },
     Asset { path: "/caps.js", mime: "text/javascript; charset=utf-8", body: include_bytes!("../../client/caps.js") },
+    Asset { path: "/player.js", mime: "text/javascript; charset=utf-8", body: include_bytes!("../../client/player.js") },
     Asset { path: "/style.css", mime: "text/css; charset=utf-8", body: include_bytes!("../../client/style.css") },
     Asset { path: "/sw.js", mime: "text/javascript; charset=utf-8", body: include_bytes!("../../client/sw.js") },
     Asset { path: "/manifest.webmanifest", mime: "application/manifest+json", body: include_bytes!("../../client/manifest.webmanifest") },
@@ -231,7 +235,8 @@ where
     host.changed();
     log::info!("device connected from {ip} (connection {id})");
     let (mut sink, mut stream) = ws.split();
-    let hello = HostMsg::Hello { proto: PROTO_VERSION, host: host.host_info(), features: Features::default() };
+    let hello = HostMsg::Hello { proto: PROTO_VERSION, host: host.host_info(), features: Features { mirror: true, ..Default::default() } };
+    let (vtx, mut vrx) = mpsc::channel::<Video>(VIEWER_QUEUE);
     if sink.send(text(&hello)).await.is_err() {
         finish(&host, id);
         return;
@@ -368,6 +373,31 @@ where
                             host.changed();
                         }
                     }
+                    ClientMsg::MirrorStart { quality } => {
+                        let (state, device, name, platform) = host.conns.lock().unwrap().get(&id)
+                            .map(|c| (c.info.state.clone(), c.info.device.clone().unwrap_or_default(), c.info.name.clone(), c.info.platform.clone()))
+                            .unwrap_or_default();
+                        if state != "authenticated" {
+                            let _ = tx.send(Out::Msg(HostMsg::MirrorError { code: "not_signed_in".into(), message: "Sign in first.".into() }));
+                            continue;
+                        }
+                        let always = host.store.lock().unwrap().get(&device).is_some_and(|d| d.allow_view);
+                        host.mirror.request(&host, Join {
+                            conn: id, device, name, platform, address: ip.to_string(),
+                            tx: tx.clone(), video: vtx.clone(), quality,
+                        }, always);
+                    }
+                    ClientMsg::MirrorStop {} => {
+                        if host.mirror.stop_viewer(id, Some("Stopped.")) { host.changed(); }
+                    }
+                    ClientMsg::MirrorQuality { quality } => {
+                        if host.mirror.viewer_info(id).is_some_and(|v| v.state != "approval") {
+                            host.mirror.set_quality(quality);
+                            host.changed();
+                        }
+                    }
+                    ClientMsg::KeyframeRequest {} => host.mirror.keyframe(id),
+                    ClientMsg::Stats { stats } => host.mirror.client_stats(id, stats),
                     ClientMsg::Caps { caps } => {
                         if !caps_ok(&caps) { continue; }
                         let device = {
@@ -383,6 +413,21 @@ where
                     }
                 }
             }
+            v = vrx.recv() => match v {
+                Some(Video::Started(info)) => {
+                    if sink.send(text(&HostMsg::MirrorStarted { stream: info })).await.is_err() { break; }
+                }
+                Some(Video::Frame(b)) => {
+                    // A device that vanished without closing (Wi-Fi gone) stalls the
+                    // socket; give up on it instead of waiting for TCP's long timeout.
+                    match tokio::time::timeout(SEND_LIMIT, sink.send(Message::Binary(b))).await {
+                        Ok(Ok(())) => {}
+                        Ok(Err(_)) => break,
+                        Err(_) => { log::info!("connection {id} from {ip} stopped taking data"); break; }
+                    }
+                }
+                None => {}
+            },
             o = rx.recv() => match o {
                 Some(Out::Msg(m)) => { if sink.send(text(&m)).await.is_err() { break; } }
                 Some(Out::Close) | None => { let _ = sink.send(Message::Close(None)).await; break; }
@@ -406,6 +451,7 @@ where
 
 fn finish(host: &Host, id: u64) {
     let gone = host.conns.lock().unwrap().remove(&id);
+    host.mirror.disconnected(id, gone.as_ref().and_then(|c| c.info.device.as_deref()));
     host.pairing.lock().unwrap().drop_conn(id);
     if let Some(c) = gone {
         log::info!("connection {id} ({}) closed", c.info.address);

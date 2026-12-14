@@ -83,6 +83,7 @@ fn main() {
             _ = term.recv() => log::info!("stopping (SIGTERM)"),
             _ = tokio::signal::ctrl_c() => log::info!("stopping"),
         }
+        host.mirror.stop_all("The computer's NEXUS service stopped.").await;
         host.mdns.lock().unwrap().stop();
         let _ = std::fs::remove_file(&socket);
         0

@@ -138,6 +138,40 @@ async fn handle(host: &Arc<Host>, cmd: &str, args: &Value) -> Result<Value, Stri
             Ok(Value::Null)
         }
         "device_disconnect" => Ok(json!(host.disconnect(str_arg(args, "id")?))),
+        "device_allow_view" => {
+            host.device_allow_view(str_arg(args, "id")?, args["allow"].as_bool().unwrap_or(false))?;
+            Ok(Value::Null)
+        }
+        "view_decide" => {
+            host.mirror.decide(host, str_arg(args, "id")?, str_arg(args, "decision")?)?;
+            Ok(Value::Null)
+        }
+        "mirror_stop" => {
+            match args["conn"].as_u64() {
+                Some(c) => {
+                    host.mirror.stop_viewer(c, Some("Stopped from NEXUS Hub on the computer."));
+                }
+                None => host.mirror.stop_all("Screen sharing was stopped from NEXUS Hub on the computer.").await,
+            }
+            host.changed();
+            Ok(Value::Null)
+        }
+        "mirror_quality" => {
+            let q: crate::proto::Quality = serde_json::from_value(args["quality"].clone()).map_err(|e| e.to_string())?;
+            host.mirror.set_quality(q);
+            host.changed();
+            Ok(Value::Null)
+        }
+        "mirror_forget_source" => {
+            super::capture::forget_token(&host.data_dir);
+            host.changed();
+            Ok(Value::Null)
+        }
+        "encoders" => {
+            let fresh = args["fresh"].as_bool().unwrap_or(false);
+            let v = tokio::task::spawn_blocking(move || super::capture::encoders(fresh)).await.map_err(|e| e.to_string())??;
+            Ok(to(&v))
+        }
         "shutdown" => Ok(Value::Null),
         _ => Err(format!("unknown command {cmd}")),
     }

@@ -175,6 +175,23 @@ cp ../../nexus-hub-git/aur/PKGBUILD ../../nexus-hub-git/aur/.SRCINFO .
 git add PKGBUILD .SRCINFO && git commit -m "Update to 1.2.0" && git push
 ```
 
+## Releasing 1.3.0 (Virtual Desktop, part 2: screen mirroring)
+
+1.2.0 was never pushed, so this pushes both commits and tags; the AUR goes straight to 1.3.0.
+
+```bash
+cd ~/Documents/"pranee kutti"/nexus-hub-git
+git push origin main
+git tag -a v1.2.0 468511d -m "NEXUS 1.2.0" && git tag -a v1.3.0 -m "NEXUS 1.3.0"
+git push origin v1.2.0 v1.3.0
+cd ../aur_create/nexus-hub
+cp ../../nexus-hub-git/aur/PKGBUILD ../../nexus-hub-git/aur/.SRCINFO .
+git add PKGBUILD .SRCINFO && git commit -m "Update to 1.3.0" && git push
+```
+
+For the fastest encoder install `gst-plugins-bad` (VA-API on Intel/AMD, NVENC on NVIDIA);
+`gst-plugins-ugly` gives the x264 CPU encoder.
+
 After installing on CachyOS: Virtual Desktop → Turn on, then Add device and scan the QR
 code with your phone. If the phone can't load the page, run `sudo ufw allow 53318/tcp`.
 `journalctl --user -u nexus-vd` shows the service's log.

@@ -1,7 +1,7 @@
 // Keeps the page's files for offline start (the connection itself always needs the
 // computer). Browsers only run this once the computer's certificate is trusted.
-const CACHE = "nexus-vd-1";
-const FILES = ["/", "/app.js", "/caps.js", "/style.css", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png"];
+const CACHE = "nexus-vd-2";
+const FILES = ["/", "/app.js", "/caps.js", "/player.js", "/style.css", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png"];
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));

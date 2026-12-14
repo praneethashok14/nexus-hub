@@ -68,9 +68,29 @@
           <div><span class="muted small">Refresh</span><b id="st-hz">–</b></div>
         </div>
       </div>
-      <div class="card">
-        <h3>Screen mirroring isn't built yet</h3>
-        <p class="muted">This device is paired and stays connected. Seeing your desktop here, and using it with touch, mouse and keyboard, come in the next NEXUS updates. This page sends no input to the computer.</p>
+      <div class="card" id="mirror-card">
+        <h3>Show the computer's screen</h3>
+        <p class="muted small" id="mirror-intro">Mirrors the computer's screen on this device. You can watch, but not control it yet: touch, mouse and keyboard come in a later NEXUS update.</p>
+        <label class="field"><span>Quality</span>
+          <select id="mirror-quality">
+            <option value="">Computer's default</option>
+            <option value="battery">Battery Saver (720p, 30 fps)</option>
+            <option value="balanced">Balanced (1080p, 30 fps)</option>
+            <option value="quality">High Quality (full size, 60 fps)</option>
+            <option value="latency">Low Latency (720p, 60 fps)</option>
+            <option value="custom">Custom…</option>
+          </select></label>
+        <div class="custom row wrap" id="custom-fields" hidden>
+          <label class="field"><span>Height</span>
+            <select id="c-height"><option value="0">Full size</option><option>1440</option><option selected>1080</option><option>900</option><option>720</option><option>540</option></select></label>
+          <label class="field"><span>Frames per second</span>
+            <select id="c-fps"><option>15</option><option selected>30</option><option>45</option><option>60</option></select></label>
+          <label class="field"><span>Bitrate (Mbit/s)</span>
+            <input id="c-mbps" type="number" min="0.5" max="50" step="0.5" value="8" inputmode="decimal" /></label>
+        </div>
+        <p class="error small" id="mirror-error" hidden></p>
+        <p class="muted small" id="mirror-wait" hidden></p>
+        <button class="primary" id="btn-mirror">Show screen</button>
       </div>
       <div class="card">
         <h3>What this device reported</h3>
@@ -99,5 +119,23 @@
       <p class="small" id="install-text"></p>
     </section>
   </main>
+
+  <div id="viewer" hidden>
+    <canvas id="screen" aria-label="The computer's screen"></canvas>
+    <div class="v-status" id="v-status" hidden><div class="spinner" aria-hidden="true"></div><span id="v-status-text"></span></div>
+    <div class="v-bar" id="v-bar">
+      <button id="v-stop">Stop</button>
+      <select id="v-quality" aria-label="Quality">
+        <option value="battery">Battery Saver</option>
+        <option value="balanced">Balanced</option>
+        <option value="quality">High Quality</option>
+        <option value="latency">Low Latency</option>
+        <option value="custom">Custom</option>
+      </select>
+      <button id="v-stats-btn" aria-pressed="false">Stats</button>
+      <button id="v-full">Full screen</button>
+    </div>
+    <div class="v-stats" id="v-stats" hidden></div>
+  </div>
 </body>
 </html>

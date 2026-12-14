@@ -1,8 +1,10 @@
 //! The host service: one [`Host`] shared by the control socket (NEXUS Hub), the HTTPS/WSS
 //! server (remote devices) and a housekeeping task.
 
+pub mod capture;
 pub mod control;
 pub mod mdns;
+pub mod mirror;
 pub mod net;
 pub mod pairing;
 pub mod platform;
@@ -79,6 +81,7 @@ pub struct Host {
     pub listener: Mutex<Listener>,
     pub mdns: Mutex<mdns::Mdns>,
     pub events: broadcast::Sender<Event>,
+    pub mirror: mirror::Mirror,
     pub started_ms: i64,
     next_conn: AtomicU64,
     cert_ips: Mutex<Vec<IpAddr>>,
@@ -106,6 +109,7 @@ impl Host {
             listener: Mutex::new(Listener::default()),
             mdns: Mutex::new(mdns::Mdns::default()),
             events,
+            mirror: mirror::Mirror::default(),
             started_ms: now_ms(),
             next_conn: AtomicU64::new(1),
             cert_ips: Mutex::new(ips),
@@ -177,6 +181,13 @@ impl Host {
             v.sort_by_key(|c| c.id);
             v
         };
+        let conns: Vec<ConnectionInfo> = conns
+            .into_iter()
+            .map(|mut c| {
+                c.mirror = self.mirror.viewer_info(c.id);
+                c
+            })
+            .collect();
         let (host_id, devices) = {
             let s = self.store.lock().unwrap();
             let devices = s
@@ -192,6 +203,7 @@ impl Host {
                     last_address: d.last_address.clone(),
                     caps: d.caps.clone(),
                     online: conns.iter().any(|c| c.device.as_deref() == Some(d.id.as_str()) && c.state == "authenticated"),
+                    allow_view: d.allow_view,
                 })
                 .collect();
             (s.host_id.clone(), devices)
@@ -226,7 +238,23 @@ impl Host {
             connections: conns,
             pairing,
             requests,
+            mirror: self.mirror.info(),
+            mirror_error: self.mirror.last_error(),
+            view_requests: self.mirror.requests(),
+            source_remembered: capture::has_token(&self.data_dir),
         }
+    }
+
+    /// Lets a device view the screen without asking (or not).
+    pub fn device_allow_view(&self, id: &str, allow: bool) -> Result<(), String> {
+        {
+            let mut s = self.store.lock().unwrap();
+            let d = s.get_mut(id).ok_or("No such device.")?;
+            d.allow_view = allow;
+            s.save()?;
+        }
+        self.changed();
+        Ok(())
     }
 
     fn pairing_info(&self, code: &str, expires_ms: i64) -> PairingInfo {
@@ -317,6 +345,7 @@ impl Host {
                 last_seen: now_ms(),
                 last_address: req.address.to_string(),
                 caps: req.caps.clone(),
+                allow_view: false,
             });
             s.save()?;
         }
@@ -364,6 +393,7 @@ impl Host {
                 let _ = c.tx.send(Out::Close);
             }
         }
+        self.mirror.forget_device(id);
         log::info!("revoked device {id}");
         self.changed();
         Ok(())
@@ -406,8 +436,11 @@ impl Host {
                 }
                 self.changed();
             }
-            if n % 60 == 0 {
+            if n.is_multiple_of(60) {
                 self.refresh_addresses();
+            }
+            if n.is_multiple_of(2) && self.mirror.active() {
+                self.mirror.tick(&self, self.config().stream.adaptive).await;
             }
             self.flush_changed();
         }

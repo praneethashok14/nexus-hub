@@ -34,13 +34,23 @@ pub struct VdSettings {
     pub name: String,
     /// Announce over mDNS (`_nexus-vd._tcp`, `<host>-nexus.local`).
     pub mdns: bool,
-    /// Bring up the Dashboard when a device asks to pair (a notification is always shown).
+    /// Bring up the Dashboard when a device asks to pair or to view the screen (a
+    /// notification is always shown).
     pub show_on_request: bool,
+    /// Streaming defaults: preset, encoder preference, adaptive quality.
+    pub stream: nexus_vd::proto::StreamConfig,
 }
 
 impl Default for VdSettings {
     fn default() -> Self {
-        Self { enabled: false, port: nexus_vd::proto::DEFAULT_PORT, name: String::new(), mdns: true, show_on_request: true }
+        Self {
+            enabled: false,
+            port: nexus_vd::proto::DEFAULT_PORT,
+            name: String::new(),
+            mdns: true,
+            show_on_request: true,
+            stream: nexus_vd::proto::StreamConfig::default(),
+        }
     }
 }
 

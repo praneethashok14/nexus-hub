@@ -1,5 +1,33 @@
 # Changelog
 
+## 1.3.0 (2026-12-14)
+
+**Virtual Desktop, part 2: screen mirroring.** A paired phone, tablet or computer can now
+show this computer's screen in its browser.
+
+- On the device, press **Show screen**. The first time, NEXUS asks you here: **Allow**,
+  **Always allow** (this device won't ask again; change it per device in Devices) or
+  **Decline**. KDE's own screen-sharing dialog then asks which screen to share; NEXUS keeps
+  that choice (Streaming → "Ask again next time" resets it).
+- Capture goes through KDE's screen-sharing portal and PipeWire, encoding through GStreamer
+  with the graphics card (VA-API, NVENC) when one works, else the CPU (x264). Streaming →
+  "H.264 encoders on this computer" tests each one.
+- Quality presets: Battery Saver (720p30, 2 Mbit/s), Balanced (1080p30, 6 Mbit/s), High
+  Quality (full size, 60 fps, 15 Mbit/s), Low Latency (720p60, 5 Mbit/s) and Custom. Chosen on
+  the device before starting and changeable while watching; the default is in Streaming.
+- Adaptive quality (on by default): while a device can't keep up, NEXUS skips to the newest
+  picture and lowers the bitrate, then raises it again.
+- Reconnection: if the connection drops (phone locks, Wi-Fi blips, page reload), the device
+  reconnects and the picture resumes without asking again. The capture keeps running 30
+  seconds after the last viewer leaves so this is instant.
+- Real statistics everywhere: frames per second, bitrate, encode time, round trip, decode
+  and display time, skipped frames, on the device (Stats button) and in Sessions.
+- Sessions: what is shared, with which encoder, at what size; per device what was sent and
+  what the device showed; change quality for everyone; stop one device or all.
+- Watching only: touch, mouse and keyboard control come in the next part.
+- Package: now depends on `gstreamer`, `gst-plugins-base(-libs)` and `gst-plugin-pipewire`;
+  optional `gst-plugins-ugly` (x264) and `gst-plugins-bad` (graphics-card encoders).
+
 ## 1.2.0 (2026-12-14)
 
 **NEXUS Virtual Desktop, part 1: pairing devices.** A new **Virtual Desktop** section

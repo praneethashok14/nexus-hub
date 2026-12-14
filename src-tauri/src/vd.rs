@@ -77,7 +77,7 @@ fn systemd_unit_installed() -> bool {
 }
 
 pub fn host_config(s: &Settings) -> HostConfig {
-    HostConfig { port: s.vd.port, name: s.vd.name.clone(), mdns: s.vd.mdns }
+    HostConfig { port: s.vd.port, name: s.vd.name.clone(), mdns: s.vd.mdns, stream: s.vd.stream.clone() }
 }
 
 impl VdService {
@@ -207,6 +207,7 @@ impl VdService {
                         match serde_json::from_str::<Event>(&line) {
                             Ok(Event::Changed) => self.emit("vd-changed", Value::Null),
                             Ok(Event::PairRequest(r)) => self.on_pair_request(r),
+                            Ok(Event::ViewRequest(r)) => self.on_view_request(r),
                             Err(_) => {} // the reply to `subscribe`
                         }
                     }
@@ -253,6 +254,26 @@ impl VdService {
                 let _ = crate::desktop::notify("Device wants to connect", &body).await;
             });
         }
+    }
+}
+
+impl VdService {
+    fn on_view_request(&self, r: proto::ViewRequestInfo) {
+        if let Some(app) = &self.app {
+            if self.settings().vd.show_on_request {
+                crate::show_main(app);
+                let _ = app.emit_to("main", "cli", json!({ "kind": "section", "value": "vd" }));
+            }
+            let body = format!(
+                "{} ({}) wants to see your screen. Open NEXUS → Virtual Desktop to allow or decline.",
+                r.name,
+                if r.platform.is_empty() { "unknown device" } else { &r.platform }
+            );
+            tauri::async_runtime::spawn(async move {
+                let _ = crate::desktop::notify("Device wants to see your screen", &body).await;
+            });
+        }
+        self.emit("vd-changed", Value::Null);
     }
 }
 
@@ -325,6 +346,38 @@ pub mod commands {
     #[tauri::command]
     pub async fn vd_device_disconnect(id: String) -> R<u64> {
         call("device_disconnect", json!({ "id": id }), QUICK).await.map(|v| v.as_u64().unwrap_or(0))
+    }
+
+    /// `decision`: "once" | "always" | "decline".
+    #[tauri::command]
+    pub async fn vd_view_decide(id: String, decision: String) -> R<()> {
+        call("view_decide", json!({ "id": id, "decision": decision }), QUICK).await.map(|_| ())
+    }
+
+    #[tauri::command]
+    pub async fn vd_device_allow_view(id: String, allow: bool) -> R<()> {
+        call("device_allow_view", json!({ "id": id, "allow": allow }), QUICK).await.map(|_| ())
+    }
+
+    /// Stops one device's view (`conn`), or all screen sharing.
+    #[tauri::command]
+    pub async fn vd_mirror_stop(conn: Option<u64>) -> R<()> {
+        call("mirror_stop", json!({ "conn": conn }), QUICK).await.map(|_| ())
+    }
+
+    #[tauri::command]
+    pub async fn vd_mirror_quality(quality: Value) -> R<()> {
+        call("mirror_quality", json!({ "quality": quality }), QUICK).await.map(|_| ())
+    }
+
+    #[tauri::command]
+    pub async fn vd_mirror_forget_source() -> R<()> {
+        call("mirror_forget_source", Value::Null, QUICK).await.map(|_| ())
+    }
+
+    #[tauri::command]
+    pub async fn vd_encoders(fresh: bool) -> R<Value> {
+        call("encoders", json!({ "fresh": fresh }), Duration::from_secs(60)).await
     }
 
     /// Stops the service and starts it again with the current settings.

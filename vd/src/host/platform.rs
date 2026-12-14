@@ -152,10 +152,28 @@ pub fn checks(port: u16) -> Vec<Check> {
         check("gpu", "GPU for encoding", "info", format!("{}. Hardware H.264 encoding is tested when streaming is built (Phase 2).", gpus.join(", ")))
     });
 
-    // GStreamer (Phase 2 pipeline)
-    out.push(match run("gst-inspect-1.0", &["--version"], Duration::from_secs(3)) {
-        Some(v) => check("gstreamer", "GStreamer", "ok", v.lines().next().unwrap_or("installed").to_string()),
-        None => check("gstreamer", "GStreamer", "info", "Not installed. Streaming (Phase 2) will need gstreamer and gst-plugins-bad."),
+    // GStreamer: PipeWire source and an H.264 encoder (screen mirroring)
+    out.push(match super::capture::init() {
+        Err(e) => check("gstreamer", "GStreamer", "missing", format!("{e} Install gstreamer and gst-plugins-base.")),
+        Ok(()) => {
+            let (maj, min, mic, _) = gst::version();
+            if gst::ElementFactory::find("pipewiresrc").is_some() {
+                check("gstreamer", "GStreamer", "ok", format!("{maj}.{min}.{mic} with the PipeWire source"))
+            } else {
+                check("gstreamer", "GStreamer", "missing", format!("{maj}.{min}.{mic}, but the PipeWire source is missing: install gst-plugin-pipewire."))
+            }
+        }
+    });
+    out.push(match super::capture::encoders(false) {
+        Err(e) => check("encoder", "Video encoder", "missing", e),
+        Ok(list) => {
+            let works: Vec<&crate::proto::EncoderInfo> = list.iter().filter(|e| e.works).collect();
+            match (works.iter().find(|e| e.hardware), works.first()) {
+                (Some(h), _) => check("encoder", "Video encoder", "ok", format!("{} (graphics card)", h.label)),
+                (None, Some(c)) => check("encoder", "Video encoder", "ok", format!("{} only; no working graphics-card encoder (gst-plugins-bad with VA-API or NVENC)", c.label)),
+                (None, None) => check("encoder", "Video encoder", "missing", "No H.264 encoder works. Install gst-plugins-ugly (x264), or gst-plugins-bad for the graphics card."),
+            }
+        }
     });
 
     // Firewall

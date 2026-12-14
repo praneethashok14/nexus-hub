@@ -14,13 +14,21 @@
 //! Commands: `configure` [`HostConfig`], `status` → [`Status`], `platform` →
 //! `Vec<`[`Check`]`>`, `displays` → [`DisplaysReport`], `pair_start` → [`PairingInfo`],
 //! `pair_cancel`, `pair_decide {id, accept}`, `device_rename {id, name}`,
-//! `device_revoke {id}`, `device_disconnect {id}`, `shutdown`, and `subscribe`, after
-//! which the connection only carries [`Event`] lines.
+//! `device_revoke {id}`, `device_disconnect {id}`, `device_allow_view {id, allow}`,
+//! `view_decide {id, decision}` ("once" | "always" | "decline"), `mirror_stop {conn?}`,
+//! `mirror_quality {quality}`, `mirror_forget_source`, `encoders` → `Vec<`[`EncoderInfo`]`>`,
+//! `shutdown`, and `subscribe`, after which the connection only carries [`Event`] lines.
 //!
 //! ## Client protocol (remote devices)
 //!
 //! WSS at `/ws` on the host's port, JSON text frames tagged by `t`: see
 //! [`ClientMsg`] and [`HostMsg`].
+//!
+//! While a device mirrors the screen, the host also sends binary frames, one H.264
+//! access unit (Annex B, SPS/PPS before every keyframe) each, after a header of
+//! [`FRAME_HEADER_LEN`] bytes: `[u8 type = 1][u8 flags, bit 0 = keyframe][u32 seq BE]
+//! [u64 capture time in µs BE]`. [`HostMsg::MirrorStarted`] always comes right before
+//! the first frame and again whenever the format changes.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -30,6 +38,10 @@ use std::path::PathBuf;
 pub const DEFAULT_PORT: u16 = 53318;
 /// Client protocol version.
 pub const PROTO_VERSION: u32 = 1;
+/// Length of the header in front of each binary video frame.
+pub const FRAME_HEADER_LEN: usize = 14;
+/// Binary frame type: H.264 video access unit.
+pub const FRAME_VIDEO: u8 = 1;
 /// mDNS service type announced by the host.
 pub const MDNS_SERVICE: &str = "_nexus-vd._tcp.local.";
 
@@ -72,12 +84,107 @@ pub struct HostConfig {
     pub name: String,
     /// Announce the host over mDNS (`_nexus-vd._tcp`).
     pub mdns: bool,
+    #[serde(default)]
+    pub stream: StreamConfig,
 }
 
 impl Default for HostConfig {
     fn default() -> Self {
-        Self { port: DEFAULT_PORT, name: String::new(), mdns: true }
+        Self { port: DEFAULT_PORT, name: String::new(), mdns: true, stream: StreamConfig::default() }
     }
+}
+
+/// Streaming defaults, set in the Hub's Streaming tab.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(default)]
+pub struct StreamConfig {
+    /// Preset used when a device doesn't ask for one (see [`PRESETS`]).
+    pub preset: String,
+    /// "auto" (GPU encoder when one works, else CPU) | "hardware" | "software".
+    pub encoder: String,
+    /// Lower the bitrate when a device can't keep up, and raise it again later.
+    pub adaptive: bool,
+}
+
+impl Default for StreamConfig {
+    fn default() -> Self {
+        Self { preset: "balanced".into(), encoder: "auto".into(), adaptive: true }
+    }
+}
+
+/// A quality preset: frame height (0 = the screen's own), frames per second, bitrate.
+#[derive(Serialize, Debug, Clone, Copy, PartialEq)]
+pub struct Preset {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub height: u32,
+    pub fps: u32,
+    pub kbps: u32,
+}
+
+pub const PRESETS: [Preset; 4] = [
+    Preset { id: "battery", label: "Battery Saver", height: 720, fps: 30, kbps: 2_000 },
+    Preset { id: "balanced", label: "Balanced", height: 1080, fps: 30, kbps: 6_000 },
+    Preset { id: "quality", label: "High Quality", height: 0, fps: 60, kbps: 15_000 },
+    Preset { id: "latency", label: "Low Latency", height: 720, fps: 60, kbps: 5_000 },
+];
+
+/// What a device asks for. `preset` is a [`PRESETS`] id, "custom" (uses the numbers)
+/// or empty (the Hub's default).
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
+#[serde(default)]
+pub struct Quality {
+    pub preset: String,
+    pub height: u32,
+    pub fps: u32,
+    pub kbps: u32,
+}
+
+/// The numbers a [`Quality`] comes to.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, Default, PartialEq)]
+pub struct Target {
+    /// Frame height; 0 = the screen's own.
+    pub height: u32,
+    pub fps: u32,
+    pub kbps: u32,
+}
+
+impl Quality {
+    /// The preset id this resolves to ("custom" for custom numbers).
+    pub fn preset_id(&self, default: &str) -> String {
+        let p = if self.preset.is_empty() { default } else { self.preset.as_str() };
+        if p == "custom" || PRESETS.iter().any(|x| x.id == p) {
+            p.to_string()
+        } else {
+            "balanced".into()
+        }
+    }
+
+    /// Resolves the request to numbers, clamped to sane limits.
+    pub fn target(&self, default: &str) -> Target {
+        let id = self.preset_id(default);
+        let t = match PRESETS.iter().find(|p| p.id == id) {
+            Some(p) => Target { height: p.height, fps: p.fps, kbps: p.kbps },
+            None => Target { height: self.height, fps: self.fps, kbps: self.kbps },
+        };
+        Target {
+            height: if t.height == 0 { 0 } else { t.height.clamp(240, 2160) & !1 },
+            fps: if t.fps == 0 { 30 } else { t.fps.clamp(5, 60) },
+            kbps: if t.kbps == 0 { 6_000 } else { t.kbps.clamp(300, 50_000) },
+        }
+    }
+}
+
+/// An H.264 encoder GStreamer has on this computer.
+#[derive(Serialize, Deserialize, Debug, Clone, Default)]
+pub struct EncoderInfo {
+    /// GStreamer element name, e.g. `vah264enc`.
+    pub element: String,
+    pub label: String,
+    pub hardware: bool,
+    /// Installed and passed a short test encode.
+    pub works: bool,
+    pub detail: String,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Default)]
@@ -101,6 +208,92 @@ pub struct Status {
     pub connections: Vec<ConnectionInfo>,
     pub pairing: Option<PairingInfo>,
     pub requests: Vec<PairRequestInfo>,
+    /// The screen being shared, if any.
+    #[serde(default)]
+    pub mirror: Option<MirrorInfo>,
+    /// Why the last mirroring session ended, if it failed.
+    #[serde(default)]
+    pub mirror_error: Option<String>,
+    /// Devices waiting for permission to view the screen.
+    #[serde(default)]
+    pub view_requests: Vec<ViewRequestInfo>,
+    /// The screen chosen in the system dialog is remembered for next time.
+    #[serde(default)]
+    pub source_remembered: bool,
+}
+
+/// The shared screen capture and encoder. Every viewing device gets the same stream.
+#[derive(Serialize, Deserialize, Debug, Clone, Default)]
+pub struct MirrorInfo {
+    /// "starting" (waiting for the system's screen-sharing dialog) | "running" |
+    /// "idle" (no viewers; stops after a short while)
+    pub state: String,
+    /// "portal" (a real screen) | "test" (test pattern, for development only)
+    pub source_kind: String,
+    pub source: String,
+    pub encoder: String,
+    pub hardware: bool,
+    pub preset: String,
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
+    /// What the preset asks for.
+    pub target_kbps: u32,
+    /// What the encoder is set to now (lower than the target after adapting).
+    pub bitrate_kbps: u32,
+    /// Measured over the last second.
+    pub measured_kbps: f64,
+    pub measured_fps: f64,
+    /// Time from a captured frame entering scaling/conversion to the encoded frame, averaged.
+    pub encode_ms: f64,
+    pub frames: u64,
+    pub viewers: u32,
+    pub started_at: i64,
+}
+
+/// A device's part of a mirroring session.
+#[derive(Serialize, Deserialize, Debug, Clone, Default)]
+pub struct ViewerInfo {
+    /// "approval" (waiting for you in the Hub) | "starting" | "streaming"
+    pub state: String,
+    pub since: i64,
+    /// Frames and kbit/s sent to this device over the last second.
+    pub sent_fps: f64,
+    pub sent_kbps: f64,
+    /// Frames the host skipped because the device or network couldn't keep up.
+    pub dropped: u64,
+    /// What the device measured and reported.
+    pub client: ClientStats,
+}
+
+/// Statistics a device measures while it shows the stream.
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
+#[serde(default)]
+pub struct ClientStats {
+    /// Frames decoded per second.
+    pub fps: f64,
+    /// Average time inside the decoder.
+    pub decode_ms: f64,
+    /// Average time from a frame arriving to it being drawn (decode included).
+    pub display_ms: f64,
+    pub decoded: u64,
+    /// Frames the device skipped (decoder errors, falling behind).
+    pub dropped: u64,
+    pub kbps: f64,
+    pub width: u32,
+    pub height: u32,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Default)]
+pub struct ViewRequestInfo {
+    pub id: String,
+    pub conn: u64,
+    pub device: String,
+    pub name: String,
+    pub platform: String,
+    pub address: String,
+    pub received_at: i64,
+    pub expires_at: i64,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Default)]
@@ -130,6 +323,9 @@ pub struct DeviceInfo {
     /// Capabilities the device measured and reported (see [`ClientMsg::Hello`]).
     pub caps: Value,
     pub online: bool,
+    /// May view the screen without asking each time.
+    #[serde(default)]
+    pub allow_view: bool,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Default)]
@@ -147,6 +343,8 @@ pub struct ConnectionInfo {
     /// Smoothed round-trip time.
     pub rtt_avg_ms: Option<f64>,
     pub caps: Value,
+    #[serde(default)]
+    pub mirror: Option<ViewerInfo>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Default)]
@@ -222,6 +420,8 @@ pub enum Event {
     Changed,
     /// A device asks to pair and waits for the user.
     PairRequest(PairRequestInfo),
+    /// A paired device asks to view the screen.
+    ViewRequest(ViewRequestInfo),
 }
 
 // ---------- client protocol ----------
@@ -257,6 +457,18 @@ pub enum ClientMsg {
     Pong { n: u64 },
     /// Updated capabilities (battery, orientation…).
     Caps { caps: Value },
+    /// Start showing the computer's screen.
+    MirrorStart {
+        #[serde(default)]
+        quality: Quality,
+    },
+    MirrorStop {},
+    /// Change quality while mirroring.
+    MirrorQuality { quality: Quality },
+    /// The decoder lost track; send a keyframe soon.
+    KeyframeRequest {},
+    /// Measured on the device, about once a second.
+    Stats { stats: ClientStats },
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Default)]
@@ -266,7 +478,7 @@ pub struct HostInfo {
     pub ca_fingerprint: String,
 }
 
-/// What the host can do for clients right now. All false in Phase 1.
+/// What the host can do for clients right now.
 #[derive(Serialize, Deserialize, Debug, Clone, Default)]
 pub struct Features {
     pub mirror: bool,
@@ -287,6 +499,31 @@ pub enum HostMsg {
     Pong { n: u64 },
     Revoked {},
     Error { code: String, message: String },
+    /// Mirroring waits: `stage` is "approval" (for you in NEXUS Hub) or "screen" (the
+    /// system's screen-sharing dialog on the computer).
+    MirrorWait { stage: String, message: String },
+    /// Format of the frames that follow. Configure the decoder with `codec`.
+    MirrorStarted { stream: StreamInfo },
+    /// Host-side numbers, about once a second.
+    MirrorStats { fps: f64, kbps: f64, encode_ms: f64, bitrate_kbps: u32, dropped: u64 },
+    MirrorStopped { reason: String },
+    MirrorError { code: String, message: String },
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
+pub struct StreamInfo {
+    /// WebCodecs codec string, e.g. `avc1.64002A`.
+    pub codec: String,
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
+    pub bitrate_kbps: u32,
+    pub preset: String,
+    pub encoder: String,
+    pub hardware: bool,
+    pub source: String,
+    /// "portal" | "test"
+    pub source_kind: String,
 }
 
 #[cfg(test)]
@@ -303,6 +540,19 @@ mod tests {
         assert_eq!(s, r#"{"t":"revoked"}"#);
         let e = serde_json::to_string(&Event::Changed).unwrap();
         assert_eq!(e, r#"{"event":"changed"}"#);
+    }
+
+    #[test]
+    fn presets_resolve() {
+        let q = Quality::default();
+        assert_eq!(q.target("battery"), Target { height: 720, fps: 30, kbps: 2_000 });
+        assert_eq!(q.target("nonsense"), Target { height: 1080, fps: 30, kbps: 6_000 });
+        let c = Quality { preset: "custom".into(), height: 99_999, fps: 240, kbps: 1 };
+        assert_eq!(c.target("balanced"), Target { height: 2160, fps: 60, kbps: 300 });
+        let m: ClientMsg = serde_json::from_str(r#"{"t":"mirror_start"}"#).unwrap();
+        assert!(matches!(m, ClientMsg::MirrorStart { .. }));
+        let old: HostConfig = serde_json::from_str(r#"{"port":53318,"name":"","mdns":true}"#).unwrap();
+        assert_eq!(old.stream, StreamConfig::default());
     }
 
     #[test]

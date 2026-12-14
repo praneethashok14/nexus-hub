@@ -20,16 +20,27 @@ export interface Settings {
   vd: VdSettings;
   disabled_extensions: string[];
 }
-export interface VdSettings { enabled: boolean; port: number; name: string; mdns: boolean; show_on_request: boolean }
+export interface VdStreamConfig { preset: string; encoder: "auto" | "hardware" | "software"; adaptive: boolean }
+export interface VdSettings { enabled: boolean; port: number; name: string; mdns: boolean; show_on_request: boolean; stream: VdStreamConfig }
 // NEXUS Virtual Desktop (types mirror vd/src/proto.rs)
 export interface VdDevice {
   id: string; name: string; platform: string; form: string; paired_at: number; last_seen: number; last_address: string;
-  caps: VdCaps; online: boolean;
+  caps: VdCaps; online: boolean; allow_view: boolean;
 }
 export interface VdConnection {
   id: number; state: "hello" | "pairing" | "authenticated"; device: string | null; name: string; platform: string; address: string;
-  since: number; rtt_ms: number | null; rtt_avg_ms: number | null; caps: VdCaps;
+  since: number; rtt_ms: number | null; rtt_avg_ms: number | null; caps: VdCaps; mirror: VdViewer | null;
 }
+export interface VdClientStats { fps: number; decode_ms: number; display_ms: number; decoded: number; dropped: number; kbps: number; width: number; height: number }
+export interface VdViewer { state: "approval" | "starting" | "streaming"; since: number; sent_fps: number; sent_kbps: number; dropped: number; client: VdClientStats }
+export interface VdMirror {
+  state: "starting" | "running" | "idle"; source_kind: "portal" | "test"; source: string; encoder: string; hardware: boolean; preset: string;
+  width: number; height: number; fps: number; target_kbps: number; bitrate_kbps: number; measured_kbps: number; measured_fps: number;
+  encode_ms: number; frames: number; viewers: number; started_at: number;
+}
+export interface VdViewRequest { id: string; conn: number; device: string; name: string; platform: string; address: string; received_at: number; expires_at: number }
+export interface VdEncoder { element: string; label: string; hardware: boolean; works: boolean; detail: string }
+export interface VdQuality { preset: string; height?: number; fps?: number; kbps?: number }
 export interface VdPairing { code: string; display_code: string; expires_at: number; urls: string[]; qr_svg: string }
 export interface VdRequest {
   id: string; name: string; platform: string; form: string; address: string; check: string; caps: VdCaps; received_at: number; expires_at: number;
@@ -52,6 +63,7 @@ export interface VdStatus {
   listening: boolean; listen_error: string | null; host_id: string; host_name: string; ca_fingerprint: string; urls: string[];
   addresses: { interface: string; ip: string }[]; mdns: { active: boolean; host_name: string; error: string | null };
   devices: VdDevice[]; connections: VdConnection[]; pairing: VdPairing | null; requests: VdRequest[];
+  mirror: VdMirror | null; mirror_error: string | null; view_requests: VdViewRequest[]; source_remembered: boolean;
 }
 export interface VdState { enabled: boolean; running: boolean; error: string | null; status: VdStatus | null }
 export interface VdCheck { id: string; label: string; state: "ok" | "warn" | "missing" | "info"; detail: string }
@@ -364,6 +376,12 @@ export const api = {
   vdDeviceRevoke: (id: string) => invoke<void>("vd_device_revoke", { id }),
   vdDeviceDisconnect: (id: string) => invoke<number>("vd_device_disconnect", { id }),
   vdRestart: () => invoke<void>("vd_restart"),
+  vdViewDecide: (id: string, decision: "once" | "always" | "decline") => invoke<void>("vd_view_decide", { id, decision }),
+  vdDeviceAllowView: (id: string, allow: boolean) => invoke<void>("vd_device_allow_view", { id, allow }),
+  vdMirrorStop: (conn?: number) => invoke<void>("vd_mirror_stop", { conn: conn ?? null }),
+  vdMirrorQuality: (quality: VdQuality) => invoke<void>("vd_mirror_quality", { quality }),
+  vdMirrorForgetSource: () => invoke<void>("vd_mirror_forget_source"),
+  vdEncoders: (fresh = false) => invoke<VdEncoder[]>("vd_encoders", { fresh }),
 
   dataClear: (what: "chats" | "clipboard" | "recent_apps" | "shelf") => invoke<void>("data_clear", { what }),
   dataExport: (path: string) => invoke<void>("data_export", { path }),

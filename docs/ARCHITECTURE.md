@@ -120,10 +120,12 @@ Dashboard section `vd` (`src/pages/VirtualDesktop.svelte`), Hub side `src-tauri/
 and the `nexus-vd-host` service in `vd/` (its own crate; the Hub uses only its `proto`
 types). The service owns the network listener (HTTPS + WSS on port 53318), its CA and
 server certificate, pairing, trusted devices (`~/.local/share/nexus/vd/`, secrets stored as
-SHA-256 only) and mDNS; later it also owns capture, encoding, input and virtual outputs.
+SHA-256 only), mDNS, and screen mirroring (`host/capture.rs`: ScreenCast portal +
+GStreamer H.264; `host/mirror.rs`: one shared capture, viewers, approval, adaptive
+bitrate, statistics); later also input and virtual outputs.
 The Hub keeps the settings (`Settings.vd`) and sends them with `configure` over the local
 socket `$XDG_RUNTIME_DIR/nexus/vd.sock` (0600, `SO_PEERCRED` checked). Events from the
-service (`changed`, `pair_request`) become the Tauri event `vd-changed` and a
+service (`changed`, `pair_request`, `view_request`) become the Tauri event `vd-changed` and a
 notification. The browser client is plain HTML/JS in `vd/client/`, embedded in the service.
 Research, decisions and the phase plan: `docs/VIRTUAL-DESKTOP.md`.
 
@@ -234,4 +236,4 @@ Tools that share local data (file names, clipboard, command output) are off by d
 3. Home, System Monitor, Quick Actions, Command Palette, Clipboard.
 4. Automation, Extensions, packaging (PKGBUILD, CI, AUR-SUBMIT.md), tests.
 5. 0.2.0: NEXUS Notch with Shelf, AI tools.
-6. 1.1.0: NEXUS Drop. 1.2.0: Virtual Desktop part 1 (pairing, devices, status).
+6. 1.1.0: NEXUS Drop. 1.2.0: Virtual Desktop part 1 (pairing, devices, status). 1.3.0: Virtual Desktop part 2 (screen mirroring).

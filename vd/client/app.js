@@ -1,6 +1,8 @@
 // NEXUS Virtual Desktop browser client. Speaks protocol v1 with nexus-vd-host over WSS:
-// hello → pair (one-time code, approved on the computer) or auth (saved device secret).
+// hello → pair (one-time code, approved on the computer) or auth (saved device secret),
+// then optionally mirror_start → binary H.264 frames shown by player.js.
 import { measureCaps, defaultName, platform, screenInfo, network, batteryManager, measureRefresh } from "/caps.js";
+import { Player, webCodecsAvailable } from "/player.js";
 
 const PROTO = 1;
 const $ = (id) => document.getElementById(id);
@@ -82,6 +84,7 @@ function connect(now = false) {
     show("v-connecting");
   }
   const ws = new WebSocket(`wss://${location.host}/ws`);
+  ws.binaryType = "arraybuffer";
   state.ws = ws;
   // The host speaks first; our hello must be sent before we answer anything.
   let helloSent = null;
@@ -94,6 +97,10 @@ function connect(now = false) {
     })();
   };
   ws.onmessage = async (e) => {
+    if (typeof e.data !== "string") {
+      if (mv.open) player.frame(e.data);
+      return;
+    }
     let m;
     try {
       m = JSON.parse(e.data);
@@ -107,6 +114,7 @@ function connect(now = false) {
     if (state.ws !== ws) return;
     state.ws = null;
     state.rtt = null;
+    if (mv.open) viewerStatus("Connection lost. Reconnecting…");
     if (state.keepClosed) return;
     if (state.phase === "wait") {
       message("Connection lost", "The connection dropped while waiting for the computer. Press Add device in NEXUS Hub again.", "Start again", () => {
@@ -143,6 +151,7 @@ function onHost(m) {
   switch (m.t) {
     case "hello": {
       state.host = m.host;
+      state.features = m.features || {};
       hostLine();
       $("fp-cert").textContent = m.host.ca_fingerprint;
       const cred = loadCred(m.host.id);
@@ -156,6 +165,7 @@ function onHost(m) {
     case "welcome":
       state.device = { id: m.device, name: m.name };
       connected();
+      resumeMirror();
       break;
     case "pair_wait":
       state.waitUntil = m.expires_at;
@@ -205,6 +215,24 @@ function onHost(m) {
     case "ping":
       send({ t: "pong", n: m.n });
       break;
+    case "mirror_wait":
+      viewerStatus(m.message);
+      break;
+    case "mirror_started":
+      mv.info = m.stream;
+      player.start(m.stream);
+      $("v-quality").value = m.stream.preset;
+      viewerStatus("Starting the video…");
+      break;
+    case "mirror_stats":
+      mv.host = m;
+      break;
+    case "mirror_stopped":
+      closeViewer(m.reason === "Stopped." ? null : m.reason);
+      break;
+    case "mirror_error":
+      closeViewer(m.message, true);
+      break;
     case "pong": {
       const t = state.pings.get(m.n);
       if (t) {
@@ -249,6 +277,7 @@ function connected() {
   $("st-screen").textContent = `${scr.width}×${scr.height}`;
   $("st-hz").textContent = state.caps?.display?.refresh_hz ? `${state.caps.display.refresh_hz} Hz` : "–";
   renderCaps();
+  renderMirrorCard();
   show("v-connected");
 }
 
@@ -412,3 +441,231 @@ async function checkTrust() {
   checkTrust();
   connect(true);
 })();
+
+// ---------- screen mirroring ----------
+const mv = {
+  open: false, // viewer shown
+  info: null, // StreamInfo from the host
+  host: null, // last mirror_stats
+  statsOn: localStorage.getItem("nexus-vd:stats") === "1",
+  lastKeyReq: 0,
+  barTimer: null,
+  wakeLock: null,
+};
+const RESUME = "nexus-vd:mirroring";
+
+const player = new Player($("screen"), {
+  needKey() {
+    const now = performance.now();
+    if (now - mv.lastKeyReq < 500) return;
+    mv.lastKeyReq = now;
+    send({ t: "keyframe_request" });
+  },
+  error(msg) {
+    send({ t: "mirror_stop" });
+    closeViewer(msg, true);
+  },
+  firstFrame() {
+    $("v-status").hidden = true;
+    sessionStorage.setItem(RESUME, "1");
+    hideBarSoon();
+  },
+});
+
+function chosenQuality() {
+  const preset = $("mirror-quality").value;
+  if (preset !== "custom") return { preset };
+  return {
+    preset,
+    height: Number($("c-height").value),
+    fps: Number($("c-fps").value),
+    kbps: Math.round(Number($("c-mbps").value || 8) * 1000),
+  };
+}
+
+function saveQuality() {
+  localStorage.setItem("nexus-vd:quality", JSON.stringify(chosenQuality()));
+}
+
+function loadQuality() {
+  try {
+    const q = JSON.parse(localStorage.getItem("nexus-vd:quality") || "null");
+    if (!q) return;
+    $("mirror-quality").value = q.preset ?? "";
+    if (q.preset === "custom") {
+      $("c-height").value = String(q.height ?? 1080);
+      $("c-fps").value = String(q.fps ?? 30);
+      $("c-mbps").value = String((q.kbps ?? 8000) / 1000);
+    }
+  } catch {}
+  $("custom-fields").hidden = $("mirror-quality").value !== "custom";
+}
+
+function renderMirrorCard(error) {
+  const btn = $("btn-mirror");
+  let problem = null;
+  if (!webCodecsAvailable()) {
+    problem = "This browser can't show the screen: it has no WebCodecs video decoder. It needs Safari or iOS 16.4 or newer, Chrome or Edge 94 or newer, or Firefox 130 or newer.";
+  } else if (state.features && state.features.mirror === false) {
+    problem = "The NEXUS on this computer is too old for screen mirroring. Update NEXUS Hub.";
+  }
+  btn.disabled = !!problem;
+  const e = problem || error;
+  $("mirror-error").hidden = !e;
+  $("mirror-error").textContent = e ?? "";
+}
+
+function viewerStatus(text) {
+  if (!mv.open) return;
+  $("v-status-text").textContent = text;
+  $("v-status").hidden = false;
+  showBar();
+}
+
+async function openViewer(auto) {
+  mv.open = true;
+  mv.host = null;
+  $("viewer").hidden = false;
+  $("v-stats").hidden = !mv.statsOn;
+  $("v-stats-btn").setAttribute("aria-pressed", String(mv.statsOn));
+  viewerStatus(auto ? "Resuming…" : "Asking the computer…");
+  try {
+    mv.wakeLock = await navigator.wakeLock?.request("screen");
+  } catch {}
+}
+
+function closeViewer(error, isError) {
+  if (!mv.open && !error) return;
+  mv.open = false;
+  player.stop();
+  $("viewer").hidden = true;
+  sessionStorage.removeItem(RESUME);
+  mv.wakeLock?.release?.().catch(() => {});
+  mv.wakeLock = null;
+  if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
+  renderMirrorCard(isError ? error : null);
+  if (error && !isError) {
+    $("mirror-error").hidden = false;
+    $("mirror-error").textContent = error;
+  }
+}
+
+function startMirror(auto = false) {
+  if (!webCodecsAvailable()) return renderMirrorCard();
+  saveQuality();
+  openViewer(auto);
+  send({ t: "mirror_start", quality: chosenQuality() });
+}
+
+function resumeMirror() {
+  if (mv.open || sessionStorage.getItem(RESUME) === "1") {
+    loadQuality();
+    if (!mv.open) openViewer(true);
+    send({ t: "mirror_start", quality: chosenQuality() });
+  }
+}
+
+$("btn-mirror").addEventListener("click", () => startMirror(false));
+$("mirror-quality").addEventListener("change", () => {
+  $("custom-fields").hidden = $("mirror-quality").value !== "custom";
+  saveQuality();
+});
+for (const id of ["c-height", "c-fps", "c-mbps"]) $(id).addEventListener("change", saveQuality);
+
+$("v-stop").addEventListener("click", () => {
+  send({ t: "mirror_stop" });
+  closeViewer(null);
+});
+$("v-quality").addEventListener("change", () => {
+  const v = $("v-quality").value;
+  $("mirror-quality").value = v;
+  $("custom-fields").hidden = v !== "custom";
+  saveQuality();
+  send({ t: "mirror_quality", quality: chosenQuality() });
+  viewerStatus("Changing quality…");
+  // if only the bitrate changed there is no new format, so hide the note again
+  setTimeout(() => player.gotFirst && ($("v-status").hidden = true), 1500);
+});
+$("v-stats-btn").addEventListener("click", () => {
+  mv.statsOn = !mv.statsOn;
+  localStorage.setItem("nexus-vd:stats", mv.statsOn ? "1" : "0");
+  $("v-stats").hidden = !mv.statsOn;
+  $("v-stats-btn").setAttribute("aria-pressed", String(mv.statsOn));
+  renderStats();
+});
+$("v-full").addEventListener("click", async () => {
+  const el = $("viewer");
+  try {
+    if (document.fullscreenElement || document.webkitFullscreenElement) {
+      await (document.exitFullscreen?.() ?? document.webkitExitFullscreen?.());
+    } else {
+      await (el.requestFullscreen?.({ navigationUI: "hide" }) ?? el.webkitRequestFullscreen?.());
+      await screen.orientation?.lock?.("landscape").catch(() => {});
+    }
+  } catch {
+    // iPhone Safari has no full screen for pages; add the page to the Home Screen instead.
+    viewerStatus("This browser doesn't allow full screen here. Add this page to the Home Screen to use it without the browser bars.");
+    setTimeout(() => player.gotFirst && ($("v-status").hidden = true), 4000);
+  }
+});
+
+function showBar() {
+  $("v-bar").classList.remove("hide");
+  clearTimeout(mv.barTimer);
+}
+function hideBarSoon() {
+  clearTimeout(mv.barTimer);
+  mv.barTimer = setTimeout(() => {
+    if (mv.open && player.gotFirst && $("v-status").hidden) $("v-bar").classList.add("hide");
+  }, 3000);
+}
+$("screen").addEventListener("pointerup", () => {
+  if ($("v-bar").classList.contains("hide")) {
+    showBar();
+    hideBarSoon();
+  } else {
+    $("v-bar").classList.add("hide");
+  }
+});
+
+function fmtKbps(k) {
+  return k >= 1000 ? `${(k / 1000).toFixed(1)} Mbit/s` : `${Math.round(k)} kbit/s`;
+}
+
+function renderStats() {
+  if (!mv.open || !mv.statsOn) return;
+  const i = mv.info;
+  const p = player.last;
+  const h = mv.host;
+  const rtt = state.rtt;
+  const lines = [];
+  if (i) {
+    lines.push(`${i.width}×${i.height} ${i.codec || "H.264"} · ${i.preset}`);
+    lines.push(`Encoder   ${i.encoder}`);
+    if (i.source_kind === "test") lines.push("Source    TEST PATTERN, not your screen");
+  }
+  lines.push(`Frames    ${p.fps} fps shown${i ? ` (up to ${i.fps})` : ""}`);
+  lines.push(`Received  ${fmtKbps(p.kbps)}${h ? ` · encoder set to ${fmtKbps(h.bitrate_kbps)}` : ""}`);
+  if (h) lines.push(`Encode    ${h.encode_ms.toFixed(1)} ms on the computer`);
+  lines.push(`Network   ${rtt != null ? `${rtt.toFixed(rtt < 10 ? 1 : 0)} ms round trip` : "–"}`);
+  lines.push(`Decode    ${p.decode_ms} ms · on screen after ${p.display_ms} ms`);
+  if (h && rtt != null) lines.push(`Latency   ≈ ${Math.round(h.encode_ms + rtt / 2 + p.display_ms)} ms (estimate: encode + ½ round trip + decode/draw)`);
+  lines.push(`Skipped   ${h ? h.dropped : 0} by the computer · ${player.total.dropped} on this device`);
+  $("v-stats").textContent = lines.join("\n");
+}
+
+setInterval(() => {
+  if (!mv.open || !player.info) return;
+  renderStats();
+  send({ t: "stats", stats: player.stats() });
+}, 1000);
+
+document.addEventListener("visibilitychange", async () => {
+  if (document.visibilityState !== "visible" || !mv.open) return;
+  send({ t: "keyframe_request" });
+  try {
+    mv.wakeLock = await navigator.wakeLock?.request("screen");
+  } catch {}
+});
+
+loadQuality();

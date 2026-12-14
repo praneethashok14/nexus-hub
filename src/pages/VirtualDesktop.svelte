@@ -4,7 +4,7 @@
   // (vd/, src-tauri/src/vd.rs); this page shows only what the service reports.
   import { listen } from "@tauri-apps/api/event";
   import { app } from "../lib/state.svelte";
-  import { api, errText, type VdCaps, type VdCheck, type VdDevice, type VdDisplays, type VdOutput, type VdRequest, type VdState } from "../lib/api";
+  import { api, errText, type VdCaps, type VdCheck, type VdDevice, type VdDisplays, type VdOutput, type VdRequest, type VdState, type VdViewRequest, type VdEncoder, type VdQuality } from "../lib/api";
   import { ago, duration } from "../lib/format";
   import { confirmAsk } from "../lib/dialogs";
   import Icon from "../components/Icon.svelte";
@@ -32,6 +32,16 @@
   let renameText = $state("");
   let openCaps = $state<string | null>(null);
   let starting = $state(false);
+  let encoders = $state<VdEncoder[] | null>(null);
+  let probing = $state(false);
+
+  const PRESETS = [
+    { id: "battery", label: "Battery Saver", detail: "720p · 30 fps · 2 Mbit/s" },
+    { id: "balanced", label: "Balanced", detail: "1080p · 30 fps · 6 Mbit/s" },
+    { id: "quality", label: "High Quality", detail: "full size · 60 fps · 15 Mbit/s" },
+    { id: "latency", label: "Low Latency", detail: "720p · 60 fps · 5 Mbit/s" },
+  ];
+  const presetName = (id: string) => (id === "custom" ? "Custom" : (PRESETS.find((p) => p.id === id)?.label ?? id));
 
   const vds = $derived(app.settings?.vd);
   const st = $derived(vs?.status ?? null);
@@ -40,6 +50,9 @@
   const devices = $derived(st?.devices ?? []);
   const conns = $derived(st?.connections ?? []);
   const online = $derived(devices.filter((d) => d.online).length);
+  const viewRequests = $derived(st?.view_requests ?? []);
+  const mirror = $derived(st?.mirror ?? null);
+  const viewers = $derived(conns.filter((c) => c.mirror && c.mirror.state !== "approval"));
 
   let loadTimer: ReturnType<typeof setTimeout> | null = null;
   async function load() {
@@ -128,6 +141,34 @@
     renaming = null;
     await app.attempt(() => api.vdDeviceRename(id, renameText));
   }
+  async function viewDecide(r: VdViewRequest, d: "once" | "always" | "decline") {
+    const msg = d === "decline" ? undefined : d === "always" ? `${r.name} can view the screen from now on` : `${r.name} can view the screen`;
+    await app.attempt(() => api.vdViewDecide(r.id, d), msg);
+    load();
+  }
+  async function allowView(id: string, allow: boolean) {
+    await app.attempt(() => api.vdDeviceAllowView(id, allow));
+  }
+  async function stopMirror(conn?: number) {
+    await app.attempt(() => api.vdMirrorStop(conn), conn == null ? "Screen sharing stopped" : undefined);
+  }
+  async function mirrorQuality(preset: string) {
+    await app.attempt(() => api.vdMirrorQuality({ preset } as VdQuality));
+  }
+  async function forgetSource() {
+    await app.attempt(() => api.vdMirrorForgetSource(), "The next session asks which screen to share");
+  }
+  async function loadEncoders(fresh = false) {
+    if (!vs?.running) return;
+    probing = true;
+    encoders = await api.vdEncoders(fresh).catch(() => encoders);
+    probing = false;
+  }
+  $effect(() => {
+    if (active && tab === "streaming" && !encoders && vs?.running) loadEncoders();
+  });
+  const mbit = (k: number) => (k >= 1000 ? `${(k / 1000).toFixed(1)} Mbit/s` : `${Math.round(k)} kbit/s`);
+
   async function copy(text: string) {
     await app.attempt(() => api.clipCopyText(text), "Copied");
   }
@@ -228,8 +269,8 @@
       <div class="empty intro">
         <Icon name="MonitorSmartphone" size={40} />
         <div class="big">Use your phone, tablet or another computer with this one</div>
-        <p>Pair devices on your network with a QR code. Paired devices connect from their web browser, no app store needed.
-          Screen mirroring, using this computer from the device, and extra displays arrive step by step in the next NEXUS updates.</p>
+        <p>Pair devices on your network with a QR code. Paired devices connect from their web browser, no app store needed,
+          and can show this computer's screen. Using this computer from the device, and extra displays, arrive step by step in the next NEXUS updates.</p>
         <p class="small">Turning it on starts a small background service and opens port {vds.port} on your local network.
           Only devices you approve here can connect.</p>
         <button class="primary" onclick={turnOn} disabled={starting}><Icon name="Power" size={16} /> {starting ? "Starting…" : "Turn on Virtual Desktop"}</button>
@@ -260,6 +301,34 @@
           </div>
         </div>
       {/each}
+
+      {#each viewRequests as r (r.id)}
+        <div class="card request">
+          <div class="row">
+            <div class="dev-icon big"><Icon name="Monitor" size={26} /></div>
+            <div class="grow col tight">
+              <strong class="ellipsis">{r.name} wants to see your screen</strong>
+              <span class="muted small ellipsis">{r.platform || "Unknown platform"} · {r.address} · answer within {secondsLeft(r.expires_at)} s</span>
+              <span class="small muted">{st.source_remembered ? "It sees the screen you chose last time." : "The first time, KDE asks you which screen to share."}</span>
+            </div>
+            <button onclick={() => viewDecide(r, "decline")}><Icon name="X" size={16} /> Decline</button>
+            <button onclick={() => viewDecide(r, "always")} title="Don't ask again for this device">Always allow</button>
+            <button class="primary" onclick={() => viewDecide(r, "once")}><Icon name="Check" size={16} /> Allow</button>
+          </div>
+        </div>
+      {/each}
+
+      {#if mirror && tab !== "sessions"}
+        <div class="card mirror-strip">
+          <div class="row">
+            <Icon name="Video" size={18} class="ok-text" />
+            <span class="grow small">{mirror.state === "starting" ? "Starting screen sharing…" : mirror.viewers ? `Sharing your screen with ${mirror.viewers} device${mirror.viewers === 1 ? "" : "s"}` : "Screen capture idle, stops in a moment"}
+              {#if mirror.source_kind === "test"} · <b class="warn-text">test pattern, not your screen</b>{/if}</span>
+            <button class="small" onclick={() => (tab = "sessions")}>Details</button>
+            <button class="small danger" onclick={() => stopMirror()}><Icon name="Square" size={14} /> Stop sharing</button>
+          </div>
+        </div>
+      {/if}
 
       {#if pairing}
         <div class="overlay" role="presentation" onclick={(e) => e.target === e.currentTarget && cancelPairing()}>
@@ -317,7 +386,7 @@
               <ul class="phases small">
                 <li><Icon name="CircleCheck" size={15} class="ok-text" /> Pairing with QR code or typed code, approval here, encrypted connection, removing devices</li>
                 <li><Icon name="CircleCheck" size={15} class="ok-text" /> Live connection status and measured round-trip time</li>
-                <li><Icon name="Clock" size={15} /> Screen mirroring with quality controls: next update</li>
+                <li><Icon name="CircleCheck" size={15} class="ok-text" /> Screen mirroring to the device's browser, with quality presets, adaptive bitrate and live statistics (press Show screen on the device)</li>
                 <li><Icon name="Clock" size={15} /> Using this computer from the device (touch, mouse, keyboard): after that</li>
                 <li><Icon name="Clock" size={15} /> Devices as real extra displays, saved layouts, Quest headset: later</li>
               </ul>
@@ -407,6 +476,7 @@
                 <dt>Paired</dt><dd>{new Date(d.paired_at).toLocaleDateString()}</dd>
                 <dt>Display</dt><dd class="muted">Not assigned (extended displays: Phase 4)</dd>
               </dl>
+              <label class="check small"><input type="checkbox" checked={d.allow_view} onchange={(e) => allowView(d.id, e.currentTarget.checked)} /> Can view the screen without asking</label>
               <p class="muted tiny-note">Details are reported by the device's browser.</p>
               <div class="row wrap">
                 {#if renaming === d.id}
@@ -447,14 +517,100 @@
           {/if}
           <p class="muted small">Round trip is measured by this computer every 2 seconds over the encrypted connection. A device that drops off reconnects by itself.</p>
         </div>
-        <div class="card"><h2>Mirroring and display sessions</h2>
-          <p class="muted">Not built yet. Starting a mirror of one of your screens on a device, with its own quality settings and input permission, comes in the next update. Each session will show here with its real frame rate, bitrate and latency.</p></div>
+        <div class="card">
+          <div class="row"><h2 class="grow">Screen mirroring</h2>
+            {#if mirror}
+              <select value={mirror.preset} onchange={(e) => mirrorQuality(e.currentTarget.value)} title="Quality for every viewing device">
+                {#each PRESETS as p}<option value={p.id}>{p.label}</option>{/each}
+                {#if mirror.preset === "custom"}<option value="custom">Custom (set on the device)</option>{/if}
+              </select>
+              <button class="danger" onclick={() => stopMirror()}><Icon name="Square" size={14} /> Stop sharing</button>
+            {/if}
+          </div>
+          {#if st.mirror_error && !mirror}<p class="small warn-text selectable">Last session ended: {st.mirror_error}</p>{/if}
+          {#if !mirror}
+            <p class="muted">Nobody is viewing the screen. On a paired device, press <b>Show screen</b>.</p>
+          {:else}
+            {#if mirror.source_kind === "test"}<p class="small warn-text">NEXUS_VD_TEST_SOURCE is set, so devices see a test pattern, not your screen.</p>{/if}
+            <div class="tiles">
+              <div class="card tile"><span class="muted small">State</span><b>{({ starting: "Starting", running: "Sharing", idle: "Idle" } as Record<string, string>)[mirror.state]}</b>
+                <span class="muted small ellipsis">{mirror.source || "Waiting for the screen-sharing dialog"}</span></div>
+              <div class="card tile"><span class="muted small">Picture</span><b>{mirror.width ? `${mirror.width}×${mirror.height}` : "–"}</b>
+                <span class="muted small">{presetName(mirror.preset)} · up to {mirror.fps} fps</span></div>
+              <div class="card tile"><span class="muted small">Frames</span><b>{mirror.measured_fps} fps</b>
+                <span class="muted small">{mirror.frames} encoded</span></div>
+              <div class="card tile"><span class="muted small">Bitrate</span><b>{mbit(mirror.measured_kbps)}</b>
+                <span class="muted small">set {mbit(mirror.bitrate_kbps)}{mirror.bitrate_kbps < mirror.target_kbps ? ` (lowered from ${mbit(mirror.target_kbps)})` : ""}</span></div>
+              <div class="card tile"><span class="muted small">Encoder</span><b>{mirror.encode_ms ? `${mirror.encode_ms.toFixed(1)} ms` : "–"}</b>
+                <span class="muted small ellipsis" title={mirror.encoder}>{mirror.encoder}</span></div>
+            </div>
+            {#if viewers.length}
+              <table class="table small">
+                <thead><tr><th>Device</th><th>State</th><th>Sent</th><th>Shown on device</th><th>Decode / on screen</th><th>Round trip</th><th>Skipped</th><th></th></tr></thead>
+                <tbody>
+                  {#each viewers as c (c.id)}
+                    {@const m = c.mirror!}
+                    <tr>
+                      <td>{c.name}</td>
+                      <td>{m.state === "streaming" ? `Watching ${since(m.since)}` : "Starting"}</td>
+                      <td>{m.sent_fps} fps · {mbit(m.sent_kbps)}</td>
+                      <td>{m.client.fps ? `${m.client.fps} fps · ${m.client.width}×${m.client.height}` : "–"}</td>
+                      <td>{m.client.fps ? `${m.client.decode_ms} / ${m.client.display_ms} ms` : "–"}</td>
+                      <td>{c.rtt_avg_ms != null ? `${c.rtt_avg_ms} ms` : "–"}</td>
+                      <td>{m.dropped} here · {m.client.dropped} on device</td>
+                      <td><button class="ghost small" title="Stop showing the screen on this device" onclick={() => stopMirror(c.id)}><Icon name="X" size={14} /> Stop</button></td>
+                    </tr>
+                  {/each}
+                </tbody>
+              </table>
+            {/if}
+            <p class="muted small">All devices watch the same stream, so a quality change applies to all of them. "Skipped" counts frames left out because the network or device couldn't keep up; the stream then jumps to the newest picture instead of falling behind.
+              {#if mirror.viewers === 0} With nobody watching, capture stops after 30 seconds.{/if}</p>
+          {/if}
+        </div>
       {:else if tab === "layouts"}
         <div class="empty"><Icon name="Layers" size={30} /><div class="big">Saved layouts aren't built yet</div>
           <p>A layout will remember which device shows which display, where the displays sit and how they stream, so a setup like "iPad as a second screen" comes back in one click. It needs extended displays first (Phase 4 and 5).</p></div>
       {:else if tab === "streaming"}
-        <div class="card"><h2>Streaming isn't built yet</h2>
-          <p class="muted">Mirroring will stream H.264 over WebRTC, which every supported browser can decode, and use HEVC or AV1 only when both this computer and the device support them. Presets (Battery Saver, Balanced, High Quality, Low Latency, Custom) and live statistics come with it. Below is what is already known.</p></div>
+        {#if app.settings}
+          <div class="card form-card">
+            <h2>Defaults</h2>
+            <div class="form">
+              <label class="field"><span>Quality when a device doesn't choose</span>
+                <select bind:value={app.settings.vd.stream.preset} onchange={() => app.save(0)}>
+                  {#each PRESETS as p}<option value={p.id}>{p.label} ({p.detail})</option>{/each}
+                </select></label>
+              <label class="field"><span>Video encoder</span>
+                <select bind:value={app.settings.vd.stream.encoder} onchange={() => app.save(0)}>
+                  <option value="auto">Automatic (graphics card if one works, else CPU)</option>
+                  <option value="hardware">Graphics card only</option>
+                  <option value="software">CPU only (x264)</option>
+                </select></label>
+              <label class="check"><input type="checkbox" bind:checked={app.settings.vd.stream.adaptive} onchange={() => app.save(0)} /> Adaptive quality: lower the bitrate while a device can't keep up, raise it again when it can</label>
+            </div>
+            <p class="muted small">Devices pick a preset (or custom size, frame rate and bitrate) before they start, and can change it while watching. Changes here apply to the next session.</p>
+          </div>
+        {/if}
+        <div class="card">
+          <div class="row"><h2 class="grow">H.264 encoders on this computer</h2>
+            <button class="ghost small" onclick={() => loadEncoders(true)} disabled={probing}><Icon name={probing ? "LoaderCircle" : "RefreshCw"} size={14} class={probing ? "spin" : ""} /> Test again</button></div>
+          {#if !encoders}<p class="muted small">{probing ? "Testing each encoder with a short clip…" : "Not tested yet."}</p>{/if}
+          {#each encoders ?? [] as e (e.element)}
+            <div class="check-item">
+              <Icon name={e.works ? "CircleCheck" : "CircleX"} size={16} class={e.works ? "ok-text" : "muted"} />
+              <div class="col tight"><span>{e.label} <span class="muted small">{e.element}</span></span><span class="muted small selectable">{e.detail}</span></div>
+            </div>
+          {/each}
+        </div>
+        <div class="card">
+          <div class="row"><h2 class="grow">Shared screen</h2>
+            {#if st.source_remembered}<button class="small" onclick={forgetSource}>Ask again next time</button>{/if}</div>
+          <p class="small muted">{st.source_remembered
+            ? "KDE remembers the screen you chose in its sharing dialog, so devices start without asking you to pick again."
+            : "The first time a device views the screen, KDE's sharing dialog asks which screen to share. NEXUS keeps that choice until you reset it here."}</p>
+          <p class="small muted">How it works: KDE's screen-sharing portal hands the screen to NEXUS through PipeWire, GStreamer encodes it to H.264, and the frames go to the device over the same encrypted connection it already uses. The device's browser decodes them with WebCodecs.
+            This is simpler than WebRTC and works in every supported browser; the trade-off is that a lost packet briefly delays the frames after it, so on a slow network NEXUS skips ahead to the newest picture instead.</p>
+        </div>
         <div class="cols">
           <div class="card"><h2>This computer</h2>
             {#each (checks ?? []).filter((c) => ["gpu", "gstreamer", "pipewire", "screencast"].includes(c.id)) as c (c.id)}
@@ -480,7 +636,7 @@
             <label class="field"><span>Port (TCP, local network only)</span>
               <input type="number" min="1024" max="65535" style="width: 120px" bind:value={app.settings.vd.port} onchange={() => app.save(0)} /></label>
             <label class="check"><input type="checkbox" bind:checked={app.settings.vd.mdns} onchange={() => app.save(0)} /> Announce on the network (mDNS) as {st.mdns.host_name}</label>
-            <label class="check"><input type="checkbox" bind:checked={app.settings.vd.show_on_request} onchange={() => app.save(0)} /> Open the Dashboard when a device asks to pair (a notification is always shown)</label>
+            <label class="check"><input type="checkbox" bind:checked={app.settings.vd.show_on_request} onchange={() => app.save(0)} /> Open the Dashboard when a device asks to pair or to view the screen (a notification is always shown)</label>
           </div>
         </div>
         <div class="card form-card">
@@ -515,6 +671,7 @@
   .intro :global(svg) { color: var(--accent); }
   .warn-card { margin-bottom: var(--gap); border-left: 3px solid var(--warn); display: flex; flex-direction: column; gap: 6px; }
   .request { margin-bottom: var(--gap); border-left: 3px solid var(--accent); }
+  .mirror-strip { margin-bottom: var(--gap); padding: 8px 12px; border-left: 3px solid var(--ok); }
   .check-inline { font-family: var(--mono); color: var(--accent); letter-spacing: 0.05em; }
   .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: var(--gap); margin-bottom: var(--gap); }
   .tile { display: flex; flex-direction: column; gap: 2px; }
