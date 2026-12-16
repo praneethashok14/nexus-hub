@@ -252,6 +252,7 @@ pub fn sync(app: &AppHandle, s: &Settings) {
                             let _ = w.show();
                             // Empty input region until the page reports the pill.
                             set_input(&w, &[Rect { x: CANVAS_W / 2.0 - 90.0, y: 0.0, w: 180.0, h: 36.0 }]);
+                            ensure_painted(&w);
                         });
                     }
                     Err(e) => log::warn!("Couldn't create the NEXUS Notch window: {e}"),
@@ -260,6 +261,67 @@ pub fn sync(app: &AppHandle, s: &Settings) {
         }
     }
 }
+
+/// Make sure the Notch really appears after it's created. Main thread only.
+///
+/// The first time a layer-shell window with a WebKit view in it is mapped, GTK gets
+/// KWin's configure but never paints a frame, so the surface exists and stays invisible
+/// until it's mapped again (which is what changing the Notch's screen in Settings did).
+/// Nothing has been shown at that point, so mapping it again here isn't visible.
+#[cfg(target_os = "linux")]
+fn ensure_painted(win: &tauri::WebviewWindow) {
+    use gtk::glib::{self, ControlFlow};
+    use gtk::prelude::*;
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    if !info().layer_shell {
+        return;
+    }
+    let Ok(gw) = win.gtk_window() else { return };
+    let painted = Rc::new(Cell::new(false));
+    let p = painted.clone();
+    let mut handler = Some(gw.connect_draw(move |_, _| {
+        p.set(true);
+        glib::Propagation::Proceed
+    }));
+    let win = win.clone();
+    let weak = gw.downgrade();
+    drop(gw);
+    let mut checks = 0;
+    let mut remaps = 0;
+    glib::timeout_add_local(std::time::Duration::from_millis(200), move || {
+        let Some(gw) = weak.upgrade() else { return ControlFlow::Break };
+        checks += 1;
+        if !painted.get() && checks <= 25 {
+            // Not mapped yet: the show request is still on its way.
+            if gw.is_mapped() && remaps < 5 {
+                remaps += 1;
+                log::info!("The Notch wasn't painted after it was shown; mapping it again ({remaps})");
+                gw.hide();
+                gw.show();
+                // The page may have reported the pill before the new surface existed.
+                let rects = LAST_INPUT.lock().unwrap().clone();
+                set_input(&win, &rects);
+            }
+            return ControlFlow::Continue;
+        }
+        if !painted.get() {
+            log::warn!("The NEXUS Notch window was never painted");
+        }
+        if let Some(h) = handler.take() {
+            gw.disconnect(h);
+        }
+        ControlFlow::Break
+    });
+}
+
+#[cfg(not(target_os = "linux"))]
+fn ensure_painted(_win: &tauri::WebviewWindow) {}
+
+/// The input region last asked for, to apply again when the surface is recreated.
+#[cfg(target_os = "linux")]
+static LAST_INPUT: Mutex<Vec<Rect>> = Mutex::new(Vec::new());
 
 #[derive(Deserialize, Serialize, Clone, Copy, Debug)]
 pub struct Rect {
@@ -273,6 +335,7 @@ pub struct Rect {
 #[cfg(target_os = "linux")]
 fn set_input(win: &tauri::WebviewWindow, rects: &[Rect]) {
     use gtk::prelude::*;
+    *LAST_INPUT.lock().unwrap() = rects.to_vec();
     let Ok(gw) = win.gtk_window() else { return };
     let Some(gdk_win) = gw.window() else { return };
     let ints: Vec<gtk::cairo::RectangleInt> = rects

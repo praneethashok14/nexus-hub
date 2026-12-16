@@ -1,6 +1,6 @@
 [package]
 name = "nexus-vd"
-version = "1.4.1"
+version = "1.4.2"
 description = "NEXUS Virtual Desktop host service (part of NEXUS Hub)"
 authors = ["Praneeth"]
 license = "MIT"

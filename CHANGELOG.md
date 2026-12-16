@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.4.2 (2026-12-16)
+
+- Fix: on Wayland the NEXUS Notch stayed invisible after NEXUS started (or after turning the
+  Notch on) until its screen was changed in Settings and changed back. Its window was there
+  but never painted the first time it was shown. NEXUS now notices that and shows it again
+  by itself, right away.
+
 ## 1.4.1 (2026-12-16)
 
 - Fix: a device's extra display stayed blank or wouldn't start after its NEXUS display was
