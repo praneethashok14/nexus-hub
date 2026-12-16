@@ -236,3 +236,14 @@ cd ../aur_create/nexus-hub
 cp ../../nexus-hub-git/aur/PKGBUILD ../../nexus-hub-git/aur/.SRCINFO .
 git add PKGBUILD .SRCINFO && git commit -m "Update to 1.4.2" && git push
 ```
+
+## Releasing 1.4.3 (fix: Virtual Desktop only worked once)
+
+```bash
+cd ~/Documents/"pranee kutti"/nexus-hub-git
+git push origin main
+git tag -a v1.4.3 -m "NEXUS 1.4.3" && git push origin v1.4.3
+cd ../aur_create/nexus-hub
+cp ../../nexus-hub-git/aur/PKGBUILD ../../nexus-hub-git/aur/.SRCINFO .
+git add PKGBUILD .SRCINFO && git commit -m "Update to 1.4.3" && git push
+```

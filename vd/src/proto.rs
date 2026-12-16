@@ -483,6 +483,9 @@ pub struct Output {
     /// "physical" or "virtual" (from the output name KWin gives virtual outputs).
     pub kind: String,
     pub modes: Vec<String>,
+    /// KScreen id of the output this one copies ("Replica of"), 0 for none.
+    #[serde(default)]
+    pub replica_of: i64,
 }
 
 /// Lines sent on a `subscribe` connection.

@@ -251,6 +251,7 @@ pub fn parse_outputs(v: &Value) -> Vec<Output> {
             rotation: o["rotation"].as_i64().unwrap_or(1),
             refresh: cur.and_then(|m| m["refreshRate"].as_f64()).unwrap_or(0.0),
             modes: mode_names,
+            replica_of: o["replicationSource"].as_i64().unwrap_or(0),
         });
     }
     out
@@ -274,7 +275,7 @@ mod tests {
               {"id":1,"name":"eDP-1","enabled":true,"connected":true,"priority":1,"pos":{"x":0,"y":0},"scale":1.25,"rotation":1,
                "currentModeId":"2","modes":[{"id":"1","name":"1280x720@60","refreshRate":60.0,"size":{"width":1280,"height":720}},
                                             {"id":"2","name":"2560x1600@165","refreshRate":165.0,"size":{"width":2560,"height":1600}}]},
-              {"id":2,"name":"Virtual-NEXUS-1","enabled":true,"connected":true,"priority":2,"pos":{"x":2048,"y":0},"scale":1,"rotation":8,
+              {"id":2,"name":"Virtual-NEXUS-1","enabled":true,"connected":true,"priority":2,"replicationSource":1,"pos":{"x":2048,"y":0},"scale":1,"rotation":8,
                "currentModeId":"1","modes":[{"id":"1","name":"1920x1080@60","refreshRate":60.0,"size":{"width":1920,"height":1080}}]}]}"#,
         )
         .unwrap();
@@ -284,5 +285,6 @@ mod tests {
         assert!(o[0].primary && o[0].kind == "physical");
         assert_eq!(o[1].kind, "virtual");
         assert_eq!(o[1].rotation, 8);
+        assert_eq!((o[0].replica_of, o[1].replica_of), (0, 1));
     }
 }

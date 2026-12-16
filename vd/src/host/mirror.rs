@@ -931,13 +931,37 @@ async fn start(host: &Arc<Host>, id: u64) -> Result<(), String> {
         }
         let _guard = host.mirror.portal_lock.lock().await;
         let before = if virt { tokio::task::spawn_blocking(display::output_names).await.unwrap_or_default() } else { vec![] };
-        let p = tokio::time::timeout(PORTAL_TIMEOUT, capture::open_portal(&host.data_dir, virt))
-            .await
-            .map_err(|_| "Nobody answered the screen-sharing dialog on the computer in time.".to_string())??;
-        if virt {
-            output = tokio::task::spawn_blocking(move || display::find_new_virtual(&before)).await.unwrap_or(None);
+        let mut reopened = false;
+        let p = loop {
+            let p = tokio::time::timeout(PORTAL_TIMEOUT, capture::open_portal(&host.data_dir, virt))
+                .await
+                .map_err(|_| "Nobody answered the screen-sharing dialog on the computer in time.".to_string())??;
+            if !virt {
+                break p;
+            }
+            let known = before.clone();
+            output = tokio::task::spawn_blocking(move || display::find_new_virtual(&known)).await.unwrap_or(None);
             log::info!("virtual output: {output:?}");
-        }
+            let Some(out) = output.clone() else { break p };
+            match tokio::task::spawn_blocking(move || display::undo_replica(&out)).await.map_err(|e| e.to_string())? {
+                Ok(false) => break p,
+                // Its stream still shows the other screen: make the display again, once.
+                Ok(true) if !reopened => {
+                    reopened = true;
+                    p.close().await;
+                    let known = before.clone();
+                    let _ = tokio::task::spawn_blocking(move || display::wait_gone(&known)).await;
+                }
+                Ok(true) => {
+                    p.close().await;
+                    return Err("Plasma keeps making the extra display a copy of another screen. Check System Settings → Display Configuration.".into());
+                }
+                Err(e) => {
+                    p.close().await;
+                    return Err(e);
+                }
+            }
+        };
         Source::Portal(p)
     };
 
@@ -1067,7 +1091,14 @@ async fn start(host: &Arc<Host>, id: u64) -> Result<(), String> {
             }
         })
         .map_err(|e| e.to_string())?;
-    pipe.pipeline.set_state(gst::State::Playing).map_err(|_| "The video pipeline couldn't start.".to_string())?;
+    if pipe.pipeline.set_state(gst::State::Playing).is_err() {
+        stop.store(true, Ordering::SeqCst);
+        let _ = pipe.pipeline.set_state(gst::State::Null);
+        if let Source::Portal(p) = source {
+            p.close().await;
+        }
+        return Err("The video pipeline couldn't start.".into());
+    }
     log::info!(
         "session {id} ({}) started: {} → {}×{} {} fps {} kbit/s with {}",
         kind.mode(),

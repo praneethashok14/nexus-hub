@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.4.3 (2026-12-16)
+
+- Fix: Virtual Desktop worked once on a device and then every new try as an extra display
+  failed with "The video pipeline couldn't start". Plasma had remembered the device's
+  display as "Replica of" the computer's screen, and NEXUS's command to undo that (1.4.1)
+  never took effect: `kscreen-doctor` splits names at dots and the display's name contains
+  some, but it reports success anyway. NEXUS now addresses displays by number, checks the
+  answer, and undoes "Replica of" before the video starts.
+- Fix: for the same reason an extra display ignored its place and scale. It now goes where
+  Displays says, and uses the device's own pixel density (things on it get bigger).
+- Fix: after the device slept or changed Wi-Fi, its page could hang on a dead connection.
+  It now notices within 10 seconds, or right when you come back to it, and reconnects.
+
 ## 1.4.2 (2026-12-16)
 
 - Fix: on Wayland the NEXUS Notch stayed invisible after NEXUS started (or after turning the

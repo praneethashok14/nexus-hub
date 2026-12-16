@@ -21,6 +21,7 @@ const state = {
   pings: new Map(),
   waitUntil: 0,
   keepClosed: false,
+  lastRx: 0, // when the computer last sent anything (it pings every 2 s)
   device: null,
 };
 
@@ -89,6 +90,7 @@ function connect(now = false) {
   // The host speaks first; our hello must be sent before we answer anything.
   let helloSent = null;
   ws.onopen = () => {
+    state.lastRx = performance.now();
     state.retry = 0;
     helloSent = (async () => {
       if (!state.caps) state.caps = await measureCaps().catch(() => ({}));
@@ -97,6 +99,7 @@ function connect(now = false) {
     })();
   };
   ws.onmessage = async (e) => {
+    state.lastRx = performance.now();
     if (typeof e.data !== "string") {
       if (mv.open) player.frame(e.data);
       return;
@@ -126,6 +129,16 @@ function connect(now = false) {
     if (state.phase === "message") return;
     scheduleRetry(now);
   };
+}
+
+/// A device that slept or changed Wi-Fi can keep a dead socket that still says "open" and
+/// never closes. The computer pings every 2 s, so silence means it's gone: start over.
+function dropIfDead(limit) {
+  const ws = state.ws;
+  if (!ws || ws.readyState !== WebSocket.OPEN || performance.now() - state.lastRx < limit) return;
+  ws.onmessage = null;
+  ws.close();
+  ws.onclose?.(); // the browser's own close event can take a minute on a dead connection
 }
 
 function scheduleRetry() {
@@ -360,6 +373,7 @@ $("btn-forget").addEventListener("click", () => {
 
 // ---------- keep-alive, RTT from this side, capability updates ----------
 setInterval(() => {
+  if (document.visibilityState === "visible") dropIfDead(10000);
   if (state.phase !== "connected") return;
   const n = ++state.pingN;
   state.pings.set(n, performance.now());
@@ -389,6 +403,7 @@ batteryManager().then((b) => {
 
 document.addEventListener("visibilitychange", async () => {
   if (document.visibilityState !== "visible") return;
+  dropIfDead(5000);
   if (!state.ws) connect(true);
   if (state.caps && !state.caps.display.refresh_hz) {
     state.caps.display.refresh_hz = await measureRefresh();

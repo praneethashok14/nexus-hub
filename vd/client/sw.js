@@ -1,7 +1,7 @@
 // Keeps the page's files cached and explains when the computer can't be reached (the
 // connection itself always needs the computer). Browsers only run this once the
 // computer's certificate is trusted.
-const CACHE = "nexus-vd-4";
+const CACHE = "nexus-vd-5";
 const FILES = ["/", "/app.js", "/caps.js", "/player.js", "/style.css", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png"];
 
 self.addEventListener("install", (e) => {
