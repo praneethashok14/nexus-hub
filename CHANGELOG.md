@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.5.0 (2026-12-16)
+
+**Claude Code on the Notch.** When Claude Code needs a permission, has a plan to approve or
+asks you a question, the Notch opens with it and sends your answer back.
+
+- Permissions show the command or the file change, what Claude says about it, and **Allow**,
+  **Allow for this session** (the card says what that covers; it ends with the session and
+  no settings file is changed) and **Don't Allow**.
+- Questions show every option as a button, several questions at once, and a box for your own
+  answer. Plans can be approved, or sent back with what to change.
+- Requests queue up, from several Claude sessions too. Esc minimises the card; a mark on the
+  Notch shows something is still waiting.
+- Claude's own prompt stays open, so you can answer in either place. NEXUS never answers by
+  itself: if it's closed, restarted or something fails, Claude just asks as always.
+- Turn it on with Settings → NEXUS Notch → **Connect Claude Code**, which adds hooks to
+  `~/.claude/settings.json` (Disconnect removes them).
+- Not possible with Claude Code: answering questions it only writes as text in a reply,
+  sandbox network prompts, and the claude.ai chat or cloud sessions.
+
 ## 1.4.3 (2026-12-16)
 
 - Fix: Virtual Desktop worked once on a device and then every new try as an extra display

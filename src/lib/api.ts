@@ -139,8 +139,18 @@ export interface NotchSettings {
   notification_secs: number;
   critical_only_when_dnd: boolean;
   media_events: boolean;
+  claude: boolean;
   shelf: { expand_on_drag: boolean; remove_after_drop: boolean; show_count: boolean; max_items: number };
 }
+/** Something Claude Code waits for (src-tauri/src/claude.rs). */
+export interface ClaudeRequest {
+  id: number; kind: "permission" | "question" | "plan"; tool: string; title: string; description: string; context: string;
+  command: string; file: string; changes: { old: string; new: string }[]; details: string; plan: string;
+  questions: { question: string; header?: string; multiSelect?: boolean; options?: { label: string; description?: string }[] }[] | null;
+  cwd: string; project: string; agent: string; session: string; session_scope: string; cut: boolean; at: number;
+}
+export type ClaudeAction = "allow" | "allow_session" | "deny" | "answer" | "dismiss";
+export interface ClaudeStatus { connected: boolean; outdated: boolean; hooks_off: boolean; claude_found: boolean; path: string; waiting: number; error: string }
 export interface Power { percent: number; charging: boolean; plugged: boolean; full: boolean; minutes_left: number | null }
 export interface NotchStatus {
   power: Power | null;
@@ -336,6 +346,11 @@ export const api = {
   notchNet: () => invoke<NetStatus>("notch_net"),
   notchInputRegion: (rects: Rect[]) => invoke<void>("notch_input_region", { rects }),
   notchKeyboard: (mode: "none" | "on_demand" | "grab") => invoke<void>("notch_keyboard", { mode }),
+  claudePending: () => invoke<ClaudeRequest[]>("claude_pending"),
+  claudeRespond: (id: number, action: ClaudeAction, extra: { answers?: Record<string, string>; message?: string } = {}) =>
+    invoke<void>("claude_respond", { id, action, answers: extra.answers ?? null, message: extra.message ?? null }),
+  claudeStatus: () => invoke<ClaudeStatus>("claude_status"),
+  claudeConnect: (on: boolean) => invoke<ClaudeStatus>("claude_connect", { on }),
   notchMonitors: () => invoke<string[]>("notch_monitors"),
   notchOpen: (kind: string, value = "") => invoke<void>("notch_open", { kind, value }),
   mediaState: () => invoke<MediaState | null>("media_state"),

@@ -8,7 +8,7 @@
   import { convertFileSrc } from "@tauri-apps/api/core";
   import { blur, fade } from "svelte/transition";
   import { app } from "../lib/state.svelte";
-  import { api, type MediaState, type NotificationItem, type Settings } from "../lib/api";
+  import { api, type ClaudeRequest, type MediaState, type NotificationItem, type Settings } from "../lib/api";
   import Icon from "../components/Icon.svelte";
   import BatteryIcon from "./BatteryIcon.svelte";
   import Bars from "./Bars.svelte";
@@ -20,6 +20,7 @@
   import AiView from "./AiView.svelte";
   import SystemView from "./SystemView.svelte";
   import ShortcutsView from "./ShortcutsView.svelte";
+  import ClaudeView from "./ClaudeView.svelte";
   import { notch, clockFormatter, type Tab } from "./store.svelte";
 
   const CANVAS_W = 760;
@@ -29,6 +30,9 @@
     regular: { h: 34, font: 13.5, pad: 14, panel: 548 },
     large: { h: 40, font: 15, pad: 17, panel: 610 },
   } as const;
+
+  /** Permission, plan and question cards glow in their own colour. */
+  const CLAUDE_COLORS = { permission: "#ffb340", plan: "#46d3b4", question: "#7aa7ff" } as const;
 
   let ready = $state(false);
   let now = $state(new Date());
@@ -115,7 +119,7 @@
 
   // ---- keyboard: never take it unless you're using the panel ----
   $effect(() => {
-    if (ready) api.notchKeyboard(mode === "expanded" ? "on_demand" : "none");
+    if (ready) api.notchKeyboard(mode === "expanded" || mode === "claude" ? "on_demand" : "none");
   });
 
   // ---- hover / click ----
@@ -175,6 +179,7 @@
     notch.dragKind = kind;
     if (mode === "expanded" && notch.tab === "shelf") return; // the open Shelf is the drop target
     if (!n.shelf.expand_on_drag) return;
+    if (mode === "claude") notch.close(true); // comes back after the drop
     modeBeforeDrop = mode === "expanded" ? "expanded" : "idle";
     notch.event = null;
     notch.mode = "drop";
@@ -266,6 +271,7 @@
       listen<Settings>("settings-changed", (e) => (app.settings = e.payload)),
       listen<MediaState | null>("media-changed", (e) => notch.setMedia(e.payload, true)),
       listen<NotificationItem>("notification", (e) => notch.onNotification(e.payload)),
+      listen<ClaudeRequest[]>("claude-changed", (e) => notch.setClaude(e.payload)),
       listen("shelf-changed", () => notch.refreshShelf()),
       listen<{ id: string; ok: boolean }>("shelf-drag-end", (e) => notch.finishDragOut(e.payload.id, e.payload.ok)),
       getCurrentWebview().onDragDropEvent((ev) => {
@@ -294,6 +300,8 @@
       notch.notifications = await api.notifList().catch(() => []);
       notch.setMedia(await api.mediaState().catch(() => null), false);
       ready = true;
+      // Anything that was already waiting before this page loaded.
+      notch.setClaude(await api.claudePending().catch(() => []));
     });
     return () => {
       clearInterval(status);
@@ -312,15 +320,15 @@
 {#if ready && n}
   <div class="stage" class:left={n.position === "left"} class:right={n.position === "right"}>
     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
-    <div class="pill" class:expanded={mode === "expanded"} class:event={mode === "event"} class:drop={mode === "drop"} class:glow={n.accent_glow && mode !== "idle"}
+    <div class="pill" class:expanded={mode === "expanded" || mode === "claude"} class:claude={mode === "claude"} class:event={mode === "event"} class:drop={mode === "drop"} class:glow={n.accent_glow && mode !== "idle"}
       class:hot={notch.dragKind !== ""}
-      style={`width:${w}px;height:${h}px;border-radius:${radius}px`}
+      style={`width:${w}px;height:${h}px;border-radius:${radius}px${mode === "claude" && notch.claudeCurrent ? `;--n-accent:${CLAUDE_COLORS[notch.claudeCurrent.kind]}` : ""}`}
       role="region" aria-label="NEXUS Notch"
       onpointerenter={enter} onpointerleave={leave} onclick={pillClick}>
-      {#key mode === "expanded" ? "expanded" : mode === "event" ? `event-${notch.event?.id}` : mode}
+      {#key mode === "claude" ? "claude" : mode === "expanded" ? "expanded" : mode === "event" ? `event-${notch.event?.id}` : mode}
         <div class="layer" use:measure in:tin out:tout>
           {#if mode === "idle"}
-            <button class="idle" style={`height:${sz.h}px;padding:0 ${sz.pad}px`} aria-label={`${time}${power ? `, battery ${Math.round(power.percent)}%${power.charging ? ", charging" : ""}` : ""}. Open NEXUS Notch`}
+            <button class="idle" style={`height:${sz.h}px;padding:0 ${sz.pad}px`} aria-label={`${time}${power ? `, battery ${Math.round(power.percent)}%${power.charging ? ", charging" : ""}` : ""}${notch.claude.length ? `. Claude is waiting for you (${notch.claude.length})` : ""}. Open NEXUS Notch`}
               onclick={pillClick}>
               <span class="time">{#key time}<span in:fade={{ duration: dur * 0.5 }}>{time}</span>{/key}</span>
               {#if date}<span class="date">{date}</span>{/if}
@@ -328,6 +336,11 @@
                 <span class="live"><Art src={notch.art} size={sz.h - 14} radius={5} playing /><Bars playing /></span>
               {/if}
               <span class="grow"></span>
+              {#if notch.claude.length}
+                <span class="waiting" class:question={notch.claude[0].kind === "question"}>
+                  <Icon name={notch.claude[0].kind === "question" ? "MessageCircleQuestion" : "ShieldAlert"} size={13} />{#if notch.claude.length > 1}{notch.claude.length}{/if}
+                </span>
+              {/if}
               {#if notch.unread && n.features.notifications}<span class="dot" title={`${notch.unread} new`}></span>{/if}
               {#if n.shelf.show_count && notch.shelf.length && n.features.shelf}
                 <span class="count" title={`${notch.shelf.length} on the Shelf`}><Icon name="Inbox" size={12} />{notch.shelf.length}</span>
@@ -367,6 +380,12 @@
                 <div class="n-muted small">{notch.dragKind === "text" ? "Text" : "Files and folders"} · {notch.shelf.length} item{notch.shelf.length === 1 ? "" : "s"} on the Shelf</div>
               </div>
             </div>
+          {:else if mode === "claude" && notch.claudeCurrent}
+            <div class="panel claude-panel" style={`width:${sz.panel}px`}>
+              {#key notch.claudeCurrent.id}
+                <div in:fade={{ duration: dur * 0.4 }}><ClaudeView req={notch.claudeCurrent} {dur} /></div>
+              {/key}
+            </div>
           {:else if mode === "expanded"}
             <div class="panel" style={`width:${sz.panel}px`}>
               <div class="top">
@@ -380,6 +399,11 @@
                       {#if t.id === "shelf" && notch.shelf.length}<span class="badge-n">{notch.shelf.length}</span>{/if}
                     </button>
                   {/each}
+                  {#if notch.claude.length}
+                    <button class="tab claude-tab" title="Claude is waiting for you" aria-label="Claude is waiting for you" onclick={() => notch.showClaude()}>
+                      <Icon name="ShieldAlert" size={16} /><span class="badge-n">{notch.claude.length}</span>
+                    </button>
+                  {/if}
                 </div>
                 {#if power}
                   <span class="bat"><BatteryIcon percent={power.percent} charging={power.charging} size={22} /><span class="pct">{Math.round(power.percent)}%</span></span>
@@ -467,6 +491,14 @@
   .pct { font-size: 0.92em; font-weight: 500; }
   .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--n-accent); box-shadow: 0 0 8px var(--n-accent); }
   .count { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; padding: 1px 6px; border-radius: 8px; background: var(--n-chip); color: var(--n-muted); }
+
+  .waiting { display: inline-flex; align-items: center; gap: 3px; height: 20px; padding: 0 6px; border-radius: 10px; font-size: 11px; font-weight: 600; color: #ffb340; background: rgba(255, 179, 64, 0.18); animation: waiting 2.2s ease-in-out infinite; }
+  .waiting.question { color: #7aa7ff; background: rgba(122, 167, 255, 0.18); }
+  @keyframes waiting { 50% { opacity: 0.55; } }
+  @media (prefers-reduced-motion: reduce) { .waiting { animation: none; } }
+  .claude-panel { padding-top: 12px; }
+  .claude-tab { color: #ffb340; }
+  .claude-tab .badge-n { background: #ffb340; color: #101014; }
 
   /* events */
   .ev { display: flex; align-items: center; gap: 12px; width: 420px; padding: 10px 16px 10px 12px; min-height: 64px; cursor: pointer; }

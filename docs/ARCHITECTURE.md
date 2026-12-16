@@ -86,6 +86,38 @@ through.
 - Settings live in `Settings.notch`; `settings_set` re-places the window when its
   position settings change.
 
+## Claude Code on the Notch
+
+`claude.rs` and `src/notch/ClaudeView.svelte`. Claude Code (terminal, IDE, desktop app) runs
+a hook command when it's about to ask for a permission (`PermissionRequest`; its questions,
+`AskUserQuestion`, and plans, `ExitPlanMode`, come the same way) and takes a decision from
+what the command prints. Settings → NEXUS Notch → Connect Claude Code adds
+`nexus --claude-hook` to `~/.claude/settings.json`; the button is the only thing that does.
+
+- `nexus --claude-hook` runs before Tauri and GTK start, sends the request over
+  `$XDG_RUNTIME_DIR/nexus/claude.sock` (folder mode 0700), waits, prints the decision, and
+  confirms it was written. The real list of requests lives in `claude.rs`; the Notch gets
+  the whole list on every change (`claude-changed`) and loads it when its page starts.
+- Only `claude_respond` (a button) makes a decision. NEXUS closed, the Notch or the option
+  off, a timeout (24 h), an error or a broken connection all print nothing, and Claude's own
+  prompt, which stays open in parallel, goes on alone. If NEXUS restarts, the hook
+  reconnects for up to a minute and the card comes back. Buttons ignore the first 0.7 s, so
+  a card that opens under the pointer can't catch a click.
+- "Allow for this session" returns `updatedPermissions` with destination `session`: Claude's
+  own suggestions, or else the exact command / web domain / MCP tool. Mode switches are
+  dropped, except Claude's "accept edits" for file edits. The card says what it covers. No
+  narrow rule (for example a command with `*`, a wildcard in rules): the button is off.
+- Answered in Claude instead: a cancelled prompt ends the hook, which closes the socket.
+  After a Yes Claude leaves the hook running, so `PostToolUse`, `PostToolUseFailure`,
+  `PostToolBatch` and `Stop` hooks settle the request, and for Bash the waiting hook also
+  looks for the command among Claude's child processes. Those hooks only start NEXUS
+  while `claude.waiting` exists.
+- Not possible with Claude Code's hooks, so not built: questions Claude writes as ordinary
+  text at the end of a reply (there's no request to answer), prompts for a sandboxed
+  command's network access, sessions running in the cloud, and the claude.ai chat.
+  MCP servers' own forms (`Elicitation`) stay in Claude.
+- `NEXUS_RUNTIME_DIR` moves the socket, for tests.
+
 ## NEXUS Drop
 
 `src-tauri/src/drop/` with the page `src/pages/Drop.svelte`. One `DropService` (Tauri
@@ -167,6 +199,7 @@ NEXUS/
     src/automation.rs   rules engine (trigger -> action) with a log
     src/extensions.rs   manifest-based extensions
     src/notch.rs        NEXUS Notch window: layer-shell, input region, status, commands
+    src/claude.rs       Claude Code permission prompts and questions: hook, socket, decisions
     src/media.rs        MPRIS players
     src/notifications.rs KDE / freedesktop notifications for the Notch
     src/shelf.rs        Shelf items (file references and text)
@@ -236,4 +269,4 @@ Tools that share local data (file names, clipboard, command output) are off by d
 3. Home, System Monitor, Quick Actions, Command Palette, Clipboard.
 4. Automation, Extensions, packaging (PKGBUILD, CI, AUR-SUBMIT.md), tests.
 5. 0.2.0: NEXUS Notch with Shelf, AI tools.
-6. 1.1.0: NEXUS Drop. 1.2.0: Virtual Desktop part 1 (pairing, devices, status). 1.3.0: Virtual Desktop part 2 (screen mirroring). 1.4.0: extra displays (KWin virtual outputs), layouts.
+6. 1.1.0: NEXUS Drop. 1.2.0: Virtual Desktop part 1 (pairing, devices, status). 1.3.0: Virtual Desktop part 2 (screen mirroring). 1.4.0: extra displays (KWin virtual outputs), layouts. 1.5.0: Claude Code permission prompts and questions on the Notch.

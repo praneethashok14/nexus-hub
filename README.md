@@ -73,6 +73,14 @@ moved or deleted). Ctrl+1…7 switch panels while it's open, Esc closes it. Chan
 everything in Settings → NEXUS Notch, or hide it from the tray menu. On Plasma Wayland it
 uses the layer-shell protocol (package `gtk-layer-shell`).
 
+**Claude Code on the Notch:** press Connect Claude Code in Settings → NEXUS Notch, and the
+Notch opens whenever Claude Code needs a permission, has a plan to approve, or asks you a
+question. You see the command or file change and choose Allow, Allow for this session or
+Don't Allow, or pick or type an answer. Several requests queue up, and minimising the card
+(Esc) keeps them waiting with a mark on the Notch. Claude's own prompt stays open too, so
+you can answer in either place; NEXUS never answers by itself. Connecting adds hooks to
+`~/.claude/settings.json` (Disconnect removes them).
+
 **AI tools:** the AI can search the web, read pages, check the time, your system and
 music, and (if you allow) find files, read clipboard history and run commands, which
 always ask first. Pick defaults in Settings → AI providers → Tools and per chat with the

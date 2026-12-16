@@ -1,5 +1,5 @@
 // State for NEXUS Notch: what it shows, the event queue, and live data.
-import { api, type MediaState, type NotchStatus, type NotificationItem, type ShelfItem, type NotchFeature } from "../lib/api";
+import { api, errText, type ClaudeAction, type ClaudeRequest, type MediaState, type NotchStatus, type NotificationItem, type ShelfItem, type NotchFeature } from "../lib/api";
 import { app } from "../lib/state.svelte";
 
 export type Tab = "media" | "shelf" | "notifications" | "clipboard" | "ai" | "system" | "shortcuts";
@@ -25,8 +25,11 @@ export interface NotchEvent {
   text?: string;
 }
 
-/** "idle": the pill. "expanded": the panel you opened. "event": a short automatic pop-up. "drop": something is being dragged onto it. */
-export type Mode = "idle" | "expanded" | "event" | "drop";
+/** "idle": the pill. "expanded": the panel you opened. "event": a short automatic pop-up. "drop": something is being dragged onto it. "claude": Claude waits for an answer (stays until you give one or minimise it). */
+export type Mode = "idle" | "expanded" | "event" | "drop" | "claude";
+
+/** What you picked or typed for a request so far; kept while the card is minimised. */
+export interface ClaudeDraft { picks: Record<number, string[]>; custom: Record<number, string>; feedback: string }
 
 class NotchStore {
   mode = $state<Mode>("idle");
@@ -50,6 +53,16 @@ class NotchStore {
   aiModel = $state("");
   /** The item being dragged out was dropped back onto the Notch: not a transfer. */
   selfDropped = false;
+
+  /** Everything Claude waits for, oldest first (NEXUS keeps the real list). */
+  claude = $state<ClaudeRequest[]>([]);
+  /** The one on the card. */
+  claudeCurrent = $state<ClaudeRequest | null>(null);
+  claudeSending = $state(false);
+  claudeFlash = $state<{ ok: boolean; text: string } | null>(null);
+  private claudeDrafts = $state<Record<number, ClaudeDraft>>({});
+  /** A request arrived while the Notch was in use: show it as soon as that's over. */
+  private claudeDue = false;
 
   private queue: NotchEvent[] = [];
   private eventTimer: ReturnType<typeof setTimeout> | null = null;
@@ -155,7 +168,7 @@ class NotchStore {
     // Too many waiting notifications: keep the newest few.
     const waitingNotifs = this.queue.filter((q) => q.kind === "notification" && q.priority < 3);
     if (waitingNotifs.length >= 3) this.queue = this.queue.filter((q) => q !== waitingNotifs[0]);
-    if (this.mode === "expanded" || this.mode === "drop" || this.held) {
+    if (this.mode === "expanded" || this.mode === "drop" || this.mode === "claude" || this.held) {
       // You're using it: don't jump around. Critical ones still show next.
       if (ev.priority >= 3) this.queue.unshift(ev);
       else if (ev.kind === "notification") this.queue.push(ev);
@@ -188,16 +201,90 @@ class NotchStore {
     }
     this.event = null;
     const next = this.queue.shift();
-    if (next && this.mode !== "expanded" && this.mode !== "drop") this.show(next);
+    if (next && this.mode !== "expanded" && this.mode !== "drop" && this.mode !== "claude") this.show(next);
     else if (this.mode === "event") this.mode = "idle";
   }
 
   /** After a panel closes, show anything that waited. */
   resume() {
+    if (this.mode === "idle" && this.claudeDue && this.claude.length) return this.showClaude();
     if (this.mode === "idle" && !this.event && this.queue.length) this.show(this.queue.shift()!);
   }
 
+  /** The full list from NEXUS, on every change. */
+  setClaude(list: ClaudeRequest[]) {
+    const known = new Set(this.claude.map((r) => r.id));
+    const fresh = list.some((r) => !known.has(r.id));
+    this.claude = list;
+    for (const id of Object.keys(this.claudeDrafts)) if (!list.some((r) => r.id === Number(id)) && this.claudeCurrent?.id !== Number(id)) delete this.claudeDrafts[Number(id)];
+    for (const r of list) this.claudeDrafts[r.id] ??= { picks: {}, custom: {}, feedback: "" };
+    if (fresh) this.claudeDue = true;
+    if (this.claudeSending || this.claudeFlash) return; // claudeRespond moves on when it's done
+    if (this.mode === "claude" && this.claudeCurrent && !list.some((r) => r.id === this.claudeCurrent!.id)) {
+      // Gone without a button here.
+      this.flashClaude(true, "Already settled in Claude", 1500);
+      return;
+    }
+    // Don't pull the panel away while you type or drag in it; the badge shows meanwhile.
+    if (fresh && this.mode !== "drop" && !(this.mode === "expanded" && this.held)) this.showClaude();
+  }
+
+  showClaude() {
+    if (!this.claude.length) return;
+    if (this.eventTimer) clearTimeout(this.eventTimer);
+    this.eventTimer = null;
+    if (this.event) {
+      this.queue.unshift(this.event);
+      this.event = null;
+    }
+    if (!this.claude.some((r) => r.id === this.claudeCurrent?.id)) this.claudeCurrent = this.claude[0];
+    this.claudeDue = false;
+    this.holds = {};
+    this.mode = "claude";
+  }
+
+  claudeShow(i: number) {
+    if (this.claude[i] && !this.claudeSending) this.claudeCurrent = this.claude[i];
+  }
+
+  claudeDraft(id: number): ClaudeDraft {
+    return this.claudeDrafts[id];
+  }
+
+  async claudeRespond(req: ClaudeRequest, action: ClaudeAction, extra: { answers?: Record<string, string>; message?: string } = {}) {
+    if (this.claudeSending) return;
+    this.claudeSending = true;
+    const done = { allow: req.kind === "plan" ? "Plan approved" : "Allowed once", allow_session: "Allowed for this session", deny: req.kind === "plan" ? "Sent to Claude" : "Not allowed", answer: "Answer sent", dismiss: "Waiting for you in Claude" }[action];
+    try {
+      await api.claudeRespond(req.id, action, extra);
+      this.flashClaude(true, done, 950);
+    } catch (e) {
+      this.flashClaude(false, errText(e), 3500);
+    } finally {
+      this.claudeSending = false;
+    }
+  }
+
+  private flashClaude(ok: boolean, text: string, ms: number) {
+    this.claudeFlash = { ok, text };
+    setTimeout(async () => {
+      this.claude = await api.claudePending().catch(() => this.claude);
+      this.claudeFlash = null;
+      const i = this.claude.findIndex((r) => r.id === this.claudeCurrent?.id);
+      if (i < 0) this.claudeCurrent = this.claude[0] ?? null;
+      if (!this.claude.length) this.claudeDue = false;
+      if (this.mode === "claude" && !this.claude.length) this.close();
+      else if (this.claudeDue) this.resume();
+    }, ms);
+  }
+
+  /** The ordinary panel, also while Claude waits. */
+  openPanel() {
+    this.open(this.tab);
+  }
+
   open(tab?: Tab) {
+    if (!tab && this.claude.length) return this.showClaude();
     if (this.eventTimer) clearTimeout(this.eventTimer);
     if (this.event) {
       // Opening from a notification goes to the list; from media to the player.
@@ -228,7 +315,9 @@ class NotchStore {
     api.shelfReorder(ids).catch(() => this.refreshShelf());
   }
 
-  close() {
+  /** `later`: something else needs the Notch for a moment; Claude's card comes back after. */
+  close(later = false) {
+    if (later) this.claudeDue = true;
     if (this.mode === "drop") this.dragKind = "";
     this.mode = "idle";
     this.holds = {};

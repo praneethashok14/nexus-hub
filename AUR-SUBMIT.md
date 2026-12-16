@@ -247,3 +247,14 @@ cd ../aur_create/nexus-hub
 cp ../../nexus-hub-git/aur/PKGBUILD ../../nexus-hub-git/aur/.SRCINFO .
 git add PKGBUILD .SRCINFO && git commit -m "Update to 1.4.3" && git push
 ```
+
+## Releasing 1.5.0 (Claude Code on the Notch)
+
+```bash
+cd ~/Documents/"pranee kutti"/nexus-hub-git
+git push origin main
+git tag -a v1.5.0 -m "NEXUS 1.5.0" && git push origin v1.5.0
+cd ../aur_create/nexus-hub
+cp ../../nexus-hub-git/aur/PKGBUILD ../../nexus-hub-git/aur/.SRCINFO .
+git add PKGBUILD .SRCINFO && git commit -m "Update to 1.5.0" && git push
+```

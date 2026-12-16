@@ -2,6 +2,7 @@ pub mod actions;
 pub mod ai;
 pub mod apps;
 pub mod automation;
+pub mod claude;
 pub mod clipboard;
 pub mod commands;
 pub mod db;
@@ -190,6 +191,7 @@ pub fn run() {
                         s.notch.enabled = !s.notch.enabled;
                         if let Ok(saved) = s.save(&st.db) {
                             notch::sync(app, &saved);
+                            claude::settings_changed(app, &saved);
                             let _ = app.emit("settings-changed", &saved);
                         }
                     }
@@ -222,6 +224,8 @@ pub fn run() {
             media::start_watcher(handle.clone());
             notifications::start_watcher(handle.clone());
             notch::sync(&handle, &s);
+            // Claude Code's permission prompts and questions, answered on the Notch.
+            claude::start(handle.clone(), db.clone());
             // NEXUS Drop: LocalSend + AirDrop backends, one service for every window.
             app.manage(drop::DropService::start(handle.clone(), db.clone()));
             // NEXUS Virtual Desktop: starts the nexus-vd-host service when it's turned on.
@@ -342,6 +346,10 @@ pub fn run() {
             notch::commands::shelf_reorder,
             notch::commands::shelf_reveal,
             notch::commands::shelf_drag,
+            claude::commands::claude_pending,
+            claude::commands::claude_respond,
+            claude::commands::claude_status,
+            claude::commands::claude_connect,
             drop::commands::drop_state,
             drop::commands::drop_history,
             drop::commands::drop_history_clear,

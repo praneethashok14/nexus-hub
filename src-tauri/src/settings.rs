@@ -159,6 +159,8 @@ pub struct NotchSettings {
     pub notification_secs: u32,
     pub critical_only_when_dnd: bool,
     pub media_events: bool,
+    /// Show Claude Code's permission prompts and questions (once it's connected).
+    pub claude: bool,
     pub shelf: ShelfSettings,
 }
 
@@ -224,6 +226,7 @@ impl Default for NotchSettings {
             notification_secs: 6,
             critical_only_when_dnd: true,
             media_events: true,
+            claude: true,
             shelf: ShelfSettings::default(),
         }
     }
@@ -569,7 +572,7 @@ mod tests {
         // Settings from 0.1.x have no "notch" key: it gets the defaults.
         assert!(s.notch.enabled);
         assert_eq!(s.notch.position, "center");
-        assert!(s.notch.features.shelf);
+        assert!(s.notch.features.shelf && s.notch.claude);
     }
 
     #[test]

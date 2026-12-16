@@ -51,6 +51,7 @@ pub fn settings_set(app: AppHandle, st: State<AppState>, settings: Settings) -> 
     {
         crate::notch::sync(&app, &saved);
     }
+    crate::claude::settings_changed(&app, &saved);
     if serde_json::to_string(&old.drop).ok() != serde_json::to_string(&saved.drop).ok() {
         use tauri::Manager;
         if let Some(d) = app.try_state::<crate::drop::DropSvc>() {

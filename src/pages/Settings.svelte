@@ -1,7 +1,7 @@
 <script lang="ts">
   import { save as saveDialog } from "@tauri-apps/plugin-dialog";
   import { app, SECTIONS } from "../lib/state.svelte";
-  import { api, errText, type AppInfo, type ProviderInfo, type NotchStatus, type NotchFeature, type ToolInfo } from "../lib/api";
+  import { api, errText, type AppInfo, type ProviderInfo, type NotchStatus, type NotchFeature, type ToolInfo, type ClaudeStatus } from "../lib/api";
   import { confirmAsk } from "../lib/dialogs";
   import Icon from "../components/Icon.svelte";
 
@@ -29,6 +29,7 @@
   let indexed = $state("");
   let monitors = $state<string[]>([]);
   let notchInfo = $state<NotchStatus | null>(null);
+  let claude = $state<ClaudeStatus | null>(null);
   const NOTCH_FEATURES: { id: NotchFeature; label: string; hint: string }[] = [
     { id: "media", label: "Now playing", hint: "Track, artwork and controls for any MPRIS player" },
     { id: "notifications", label: "Notifications", hint: "Pop up incoming KDE notifications" },
@@ -42,6 +43,7 @@
     if (active && tab === "notch") {
       api.notchMonitors().then((m) => (monitors = m)).catch(() => {});
       api.notchStatus().then((st) => (notchInfo = st)).catch(() => {});
+      api.claudeStatus().then((st) => (claude = st)).catch(() => {});
     }
   });
   let toolInfo = $state<ToolInfo[]>([]);
@@ -55,6 +57,14 @@
     const t = app.settings!.ai.tools;
     t.enabled = on ? [...new Set([...t.enabled, id])] : t.enabled.filter((x) => x !== id);
     save();
+  }
+
+  async function connectClaude(on: boolean) {
+    const ask = on
+      ? `NEXUS adds its hooks to ${claude?.path}. Everything else in the file stays as it is, and the old version is kept next to it as settings.json.before-nexus.`
+      : `NEXUS takes its hooks out of ${claude?.path}. Claude then only asks in its own window.`;
+    if (!(await confirmAsk(ask, on ? "Connect" : "Disconnect"))) return;
+    claude = (await app.attempt(() => api.claudeConnect(on), on ? "Connected to Claude Code" : "Disconnected from Claude Code")) ?? claude;
   }
 
   async function resetNotch() {
@@ -356,6 +366,22 @@
             {#each NOTCH_FEATURES as f}
               <label class="check"><input type="checkbox" bind:checked={s.notch.features[f.id]} onchange={save} /> {f.label} <span class="muted small">· {f.hint}</span></label>
             {/each}
+          </section>
+          <section class="card col">
+            <h2>Claude Code</h2>
+            <p class="muted small">When Claude Code needs a permission or asks you a question, the Notch opens with it and sends your answer back. Claude's own prompt stays open too: answer in either place. NEXUS never answers by itself, and nothing changes for Claude while NEXUS is closed.</p>
+            {#if claude?.error}
+              <p class="small danger-text">{claude.error}</p>
+            {:else if claude?.connected}
+              <label class="check"><input type="checkbox" bind:checked={s.notch.claude} onchange={save} /> Show Claude's requests on the Notch</label>
+              {#if claude.hooks_off}<p class="small danger-text">Hooks are turned off in Claude Code's settings (disableAllHooks), so Claude won't tell NEXUS anything.</p>{/if}
+              <div class="row"><span class="small muted"><Icon name="CircleCheck" size={14} /> Connected. Claude sessions that were already open may need a restart.</span></div>
+              <div class="row"><button onclick={() => connectClaude(false)}><Icon name="Unplug" size={16} /> Disconnect</button></div>
+            {:else if claude}
+              {#if claude.outdated}<p class="small danger-text">Connected by another NEXUS version. Connect again to update it.</p>{/if}
+              {#if !claude.claude_found}<p class="small muted">Claude Code wasn't found on this computer. You can connect anyway.</p>{/if}
+              <div class="row"><button class="primary" onclick={() => connectClaude(true)}><Icon name="Plug" size={16} /> Connect Claude Code</button></div>
+            {/if}
           </section>
           <section class="card col">
             <h2>Behaviour and animation</h2>
