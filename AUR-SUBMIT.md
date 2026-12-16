@@ -213,3 +213,15 @@ git add PKGBUILD .SRCINFO && git commit -m "Update to 1.4.0" && git push
 Extra displays need `xdg-desktop-portal-kde` and `libkscreen` (both come with Plasma).
 `journalctl --user -u nexus-vd` shows which virtual output KWin made and the
 `kscreen-doctor` call that placed it.
+
+## Releasing 1.4.1 (fix: extra display set to "Replica of")
+
+```bash
+cd ~/Documents/"pranee kutti"/nexus-hub-git
+rm -f .git/stale-*
+git push origin main
+git tag -a v1.4.1 -m "NEXUS 1.4.1" && git push origin v1.4.1
+cd ../aur_create/nexus-hub
+cp ../../nexus-hub-git/aur/PKGBUILD ../../nexus-hub-git/aur/.SRCINFO .
+git add PKGBUILD .SRCINFO && git commit -m "Update to 1.4.1" && git push
+```

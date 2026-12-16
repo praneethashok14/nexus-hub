@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.4.1 (2026-12-16)
+
+- Fix: a device's extra display stayed blank or wouldn't start after its NEXUS display was
+  set to "Replica of" (or turned off) in System Settings → Display Configuration. KWin
+  remembers that per display, so it came back every time. NEXUS now always turns its
+  extra displays back into their own screen when it places them.
+
 ## 1.4.0 (2026-12-14)
 
 **Virtual Desktop, parts 3 and 4: extra displays and layouts.** A paired phone, tablet or

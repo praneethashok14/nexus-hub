@@ -549,7 +549,7 @@
             </div>
           {/if}
           <p class="muted small">From KScreen ({displays?.source || "kscreen-doctor"}), as KWin sees it. Dashed outlines are virtual displays; the ones NEXUS made for your devices can be clicked and moved here, and NEXUS remembers the place for next time.
-            Your real monitors are arranged in System Settings → Display Configuration.</p>
+            Your real monitors are arranged in System Settings → Display Configuration. A NEXUS display is always its own screen: if it is set to "Replica of" or turned off there, NEXUS undoes that the next time it places it.</p>
           {#if plasmaOld}<p class="small warn-text">Plasma {st.plasma}: KWin makes every virtual display 1920×1080 whatever the device's size, so devices show it letterboxed. Plasma 6.8 sizes it to the device.</p>{/if}
         </div>
         {#if displays?.outputs.length}

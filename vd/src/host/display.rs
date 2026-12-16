@@ -38,7 +38,8 @@ fn logical(o: &Output, scale: f64) -> (i64, i64) {
 /// Positions for every enabled output after putting `target` at `p` (with scale
 /// `scale`), shifted so the arrangement starts at 0,0 as KScreen expects.
 pub fn arrange(outputs: &[Output], target: &str, p: &Placement, scale: f64) -> Result<Vec<(String, i64, i64)>, String> {
-    let on: Vec<&Output> = outputs.iter().filter(|o| o.enabled && o.connected && o.width > 0).collect();
+    // The target counts even if someone turned it off: placing it turns it back on.
+    let on: Vec<&Output> = outputs.iter().filter(|o| (o.enabled || o.name == target) && o.connected && o.width > 0).collect();
     let t = on.iter().find(|o| o.name == target).ok_or_else(|| format!("The display {target} isn't there (any more)."))?;
     let reference = if p.relative_to.is_empty() {
         on.iter().filter(|o| o.name != target).find(|o| o.primary).or_else(|| on.iter().find(|o| o.name != target && o.kind == "physical"))
@@ -83,13 +84,26 @@ pub fn place(output: &str, p: &Placement, device_scale: f64) -> Result<(), Strin
     };
     let scale = (scale * 20.0).round() / 20.0; // KWin steps of 5 %
     let pos = arrange(&r.outputs, output, p, scale)?;
-    let mut args: Vec<String> = vec![format!("output.{output}.scale.{scale}")];
+    // KWin remembers per-output settings, so a NEXUS display someone set to "Replica of"
+    // or turned off in System Settings would come back that way (and show nothing new on
+    // the device). An extra display is always its own screen: undo both.
+    let mut args: Vec<String> = vec![format!("output.{output}.enable"), format!("output.{output}.mirror.none"), format!("output.{output}.scale.{scale}")];
     for (name, x, y) in pos {
         args.push(format!("output.{name}.position.{x},{y}"));
     }
+    if let Err(e) = kscreen_doctor(&args) {
+        // An older kscreen-doctor may not know "mirror": try again without it.
+        log::warn!("{e}; trying again without the mirror setting");
+        args.retain(|a| !a.ends_with(".mirror.none"));
+        kscreen_doctor(&args)?;
+    }
+    Ok(())
+}
+
+fn kscreen_doctor(args: &[String]) -> Result<(), String> {
     log::info!("kscreen-doctor {}", args.join(" "));
     let st = std::process::Command::new("kscreen-doctor")
-        .args(&args)
+        .args(args)
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped())
         .output()
