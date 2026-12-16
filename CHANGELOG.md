@@ -6,6 +6,9 @@
   set to "Replica of" (or turned off) in System Settings → Display Configuration. KWin
   remembers that per display, so it came back every time. NEXUS now always turns its
   extra displays back into their own screen when it places them.
+- Fix: when the device couldn't reach the computer (NEXUS closed, Virtual Desktop off,
+  firewall), Safari showed "FetchEvent.respondWith received an error: Returned response is
+  null" instead of a page. The device page now explains what to check, with Try again.
 
 ## 1.4.0 (2026-12-14)
 
