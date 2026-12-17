@@ -153,6 +153,18 @@
   }
 </script>
 
+{#snippet notchMode()}
+  <div class="modes" role="radiogroup" aria-label="Notch Mode">
+    {#each [["island", "Island", "A floating pill just below the top edge. Can sit left, centre or right."], ["notch", "Notch", "Attached to the top edge like a laptop's camera notch, always centred. Opens downwards."]] as [v, l, hint]}
+      <button class="mode" class:active={s.notch.style === v} role="radio" aria-checked={s.notch.style === v}
+        onclick={() => { s.notch.style = v as "island" | "notch"; app.save(0); }}>
+        <span class="preview" aria-hidden="true"><span class={`shape ${v}`}></span></span>
+        <span class="mode-text"><b>{l}</b><span class="muted small">{hint}</span></span>
+      </button>
+    {/each}
+  </div>
+{/snippet}
+
 <div class="page">
   <div class="page-head"><h1>Settings</h1></div>
   <div class="layout">
@@ -191,6 +203,18 @@
             <button class:active={s.density === "compact"} onclick={() => { s.density = "compact"; save(); }}>Compact</button>
           </div>
           <p class="muted small" style="margin-top: 8px">NEXUS uses your Plasma font and turns animations off when Plasma's animation speed is set to instant.</p>
+        </section>
+        <section class="card">
+          <h2>Notch Mode</h2>
+          <p class="muted small" style="margin-bottom: 10px">How NEXUS Notch looks at the top of the screen. It changes right away, also while something is open on it; everything on the Notch works the same in both.</p>
+          {@render notchMode()}
+          {#if !s.notch.enabled}
+            <div class="row" style="margin-top: 10px">
+              <span class="muted small">The Notch is turned off.</span>
+              <button onclick={() => { s.notch.enabled = true; app.save(0); }}><Icon name="Eye" size={16} /> Show it</button>
+            </div>
+          {/if}
+          <button class="ghost small" style="margin-top: 8px" onclick={() => (tab = "notch")}>More Notch settings <Icon name="ChevronRight" size={14} /></button>
         </section>
         <button onclick={resetAppearance}><Icon name="RotateCcw" size={16} /> Reset appearance</button>
       {:else if tab === "sidebar"}
@@ -342,10 +366,15 @@
         </section>
         {#if s.notch.enabled}
           <section class="card col">
+            <h2>Notch Mode</h2>
+            {@render notchMode()}
+          </section>
+          <section class="card col">
             <h2>Position</h2>
+            {#if s.notch.style === "notch"}<p class="muted small">Notch mode is always centred and touches the top edge (or a panel at the top, if it stays below panels). Where and the gap apply to Island mode.</p>{/if}
             <div class="grid2">
               <label class="field"><span>Where</span>
-                <select bind:value={s.notch.position} onchange={() => app.save(0)}>
+                <select bind:value={s.notch.position} onchange={() => app.save(0)} disabled={s.notch.style === "notch"}>
                   <option value="center">Top centre</option><option value="left">Top left</option><option value="right">Top right</option>
                 </select>
               </label>
@@ -356,7 +385,7 @@
                   {#if s.notch.monitor && !monitors.includes(s.notch.monitor)}<option value={s.notch.monitor}>{s.notch.monitor} (not connected)</option>{/if}
                 </select>
               </label>
-              <label class="field"><span>Gap from the top edge: {s.notch.margin_top}px</span><input type="range" min="0" max="40" bind:value={s.notch.margin_top} onchange={() => app.save(0)} /></label>
+              <label class="field"><span>Gap from the top edge: {s.notch.margin_top}px</span><input type="range" min="0" max="40" bind:value={s.notch.margin_top} onchange={() => app.save(0)} disabled={s.notch.style === "notch"} /></label>
             </div>
             <label class="check"><input type="checkbox" bind:checked={s.notch.respect_panels} onchange={() => app.save(0)} /> Stay below a panel at the top of the screen (off: sit on top of it)</label>
             <label class="check"><input type="checkbox" bind:checked={s.notch.over_fullscreen} onchange={() => app.save(0)} /> Show above full-screen apps and games</label>
@@ -505,6 +534,14 @@
   .provider.off { opacity: 0.8; }
   .swatch { width: 44px; height: 30px; padding: 0; background: var(--c); border: 2px solid transparent; color: #fff; }
   .swatch.active { border-color: var(--text); }
+  .modes { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .mode { display: flex; flex-direction: column; align-items: stretch; gap: 10px; padding: 10px; height: auto; text-align: left; border: 2px solid var(--border); white-space: normal; }
+  .mode.active { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
+  .mode-text { display: flex; flex-direction: column; gap: 2px; }
+  .preview { position: relative; height: 54px; border-radius: 8px; overflow: hidden; background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 35%, #20232b), #15171c); }
+  .shape { position: absolute; left: 50%; transform: translateX(-50%); background: #0e0e11; border: 1px solid rgba(255, 255, 255, 0.14); }
+  .shape.island { top: 7px; width: 74px; height: 15px; border-radius: 8px; box-shadow: 0 3px 8px rgba(0, 0, 0, 0.4); }
+  .shape.notch { top: 0; width: 96px; height: 15px; border-top: 0; border-radius: 0 0 7px 7px; }
   .swatch:first-child { width: 70px; }
   input[type="color"] { width: 40px; height: 30px; border: 1px solid var(--border); border-radius: var(--radius); background: none; padding: 2px; }
   .keys { display: grid; grid-template-columns: 180px 1fr; gap: 4px 12px; }

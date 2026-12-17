@@ -1,6 +1,21 @@
 # Changelog
 
-## 1.5.2 (2026-12-17)
+## 1.6.0 (2026-12-17)
+
+**Notch Mode.** NEXUS Notch now comes in two looks: Settings → Appearance → **Notch Mode**
+(also at the top of Settings → NEXUS Notch).
+
+- **Island** is the floating pill you know, unchanged: below the top edge, left, centre or right.
+- **Notch** is attached to the top edge like a laptop's camera notch: centred, flat on top
+  with rounded bottom corners and soft shoulders into the edge, dark glass, and it opens
+  downwards. Everything works the same: music, notifications, the Shelf and drag and drop,
+  clipboard, AI, system info and Claude Code's permission and question cards.
+- Switching takes effect at once, without a restart, and keeps whatever is open on the
+  Notch (a Claude card with a half-typed answer stays as it is). The choice is saved.
+- In Notch mode the Notch still stays below a panel at the top of the screen if “Stay below
+  a panel” is on; its gap and left/right position apply to Island mode only.
+
+**Virtual Desktop.**
 
 - Fix: when a device's browser didn't accept the computer's certificate, the saved Virtual
   Desktop page showed "Can't reach the computer" instead of the browser's warning. There was

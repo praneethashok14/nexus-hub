@@ -43,6 +43,7 @@ pub fn settings_set(app: AppHandle, st: State<AppState>, settings: Settings) -> 
         desktop::set_autostart(saved.startup.autostart, saved.startup.start_hidden)?;
     }
     if old.notch.enabled != saved.notch.enabled
+        || old.notch.style != saved.notch.style
         || old.notch.position != saved.notch.position
         || old.notch.monitor != saved.notch.monitor
         || old.notch.margin_top != saved.notch.margin_top

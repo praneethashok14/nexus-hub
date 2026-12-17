@@ -11,6 +11,11 @@
 //! - On X11, or if the library is missing, it falls back to a frameless, always-on-top
 //!   window that skips the task bar and doesn't take focus.
 //!
+//! Two styles share this window and everything in it: "island" (a floating pill below
+//! the top edge) and "notch" (attached to the top edge, always centred). The backend only
+//! places the window for them (`NotchSettings::placement` / `top_gap`); the shape is drawn
+//! by the page (src/notch/layouts.ts). Switching re-places the same window, never a new one.
+//!
 //! The window itself is a fixed transparent canvas big enough for the largest
 //! expanded state; the pill is drawn and animated in HTML. The frontend reports the
 //! pill's rectangle and only that area takes input (an input region), so clicks
@@ -164,9 +169,10 @@ fn place(win: &tauri::WebviewWindow, s: &NotchSettings, first: bool) {
             }
             (l.set_layer)(ptr, if s.over_fullscreen { lls::LAYER_OVERLAY } else { lls::LAYER_TOP });
             (l.set_anchor)(ptr, lls::EDGE_TOP, 1);
-            (l.set_anchor)(ptr, lls::EDGE_LEFT, (s.position == "left") as i32);
-            (l.set_anchor)(ptr, lls::EDGE_RIGHT, (s.position == "right") as i32);
-            (l.set_margin)(ptr, lls::EDGE_TOP, s.margin_top);
+            // The Notch style is always centred and touches the top edge (or a top panel).
+            (l.set_anchor)(ptr, lls::EDGE_LEFT, (s.placement() == "left") as i32);
+            (l.set_anchor)(ptr, lls::EDGE_RIGHT, (s.placement() == "right") as i32);
+            (l.set_margin)(ptr, lls::EDGE_TOP, s.top_gap());
             (l.set_margin)(ptr, lls::EDGE_LEFT, 0);
             (l.set_margin)(ptr, lls::EDGE_RIGHT, 0);
             // 0: stay below panels' reserved space; -1: ignore it and sit over the panel.
@@ -195,13 +201,13 @@ fn place(win: &tauri::WebviewWindow, s: &NotchSettings, first: bool) {
         let mon = find_monitor(&s.monitor).or_else(|| display.primary_monitor()).or_else(|| display.monitor(0));
         if let Some(m) = mon {
             let g = m.geometry();
-            let x = match s.position.as_str() {
+            let x = match s.placement() {
                 "left" => g.x(),
                 "right" => g.x() + g.width() - CANVAS_W as i32,
                 _ => g.x() + (g.width() - CANVAS_W as i32) / 2,
             };
             let top = if s.respect_panels { m.workarea().y() } else { g.y() };
-            gw.move_(x, top + s.margin_top);
+            gw.move_(x, top + s.top_gap());
         }
         *INFO.lock().unwrap() = Some(WindowInfo { mode: if wayland { "fallback".into() } else { "x11".into() }, wayland, layer_shell: false });
     }

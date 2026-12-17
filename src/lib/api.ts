@@ -117,6 +117,11 @@ export interface StagedItem { path: string; name: string; is_dir: boolean; size:
 export type NotchFeature = "media" | "notifications" | "clipboard" | "ai" | "system" | "shortcuts" | "shelf";
 export interface NotchSettings {
   enabled: boolean;
+  /** "island": floating pill. "notch": attached to the top edge, always centred. */
+  style: "island" | "notch";
+  /** Notch style: collapsed size in logical px, 0 = follow `size`. */
+  notch_width: number;
+  notch_height: number;
   position: "center" | "left" | "right";
   monitor: string;
   margin_top: number;

@@ -1,7 +1,9 @@
 <script lang="ts">
   // NEXUS Notch: a Dynamic Island-style surface at the top of the screen.
-  // The window is a fixed transparent canvas; this page draws the pill, animates
+  // The window is a fixed transparent canvas; this page draws the surface, animates
   // it between states, and tells NEXUS which rectangle should take input.
+  // Its shape and place come from the chosen style (layouts.ts: Island or Notch);
+  // the content and behaviour here are the same for both.
   import { onMount } from "svelte";
   import { listen } from "@tauri-apps/api/event";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
@@ -22,14 +24,7 @@
   import ShortcutsView from "./ShortcutsView.svelte";
   import ClaudeView from "./ClaudeView.svelte";
   import { notch, clockFormatter, type Tab } from "./store.svelte";
-
-  const CANVAS_W = 760;
-  const SIDE = 10; // gap from the screen edge for left/right positions
-  const SIZES = {
-    compact: { h: 30, font: 12.5, pad: 12, panel: 500 },
-    regular: { h: 34, font: 13.5, pad: 14, panel: 548 },
-    large: { h: 40, font: 15, pad: 17, panel: 610 },
-  } as const;
+  import { layoutFor, SIZES } from "./layouts";
 
   /** Permission, plan and question cards glow in their own colour. */
   const CLAUDE_COLORS = { permission: "#ffb340", plan: "#46d3b4", question: "#7aa7ff" } as const;
@@ -42,9 +37,12 @@
 
   const n = $derived(app.settings?.notch);
   const sz = $derived(SIZES[n?.size ?? "regular"]);
+  const layout = $derived(n ? layoutFor(n) : null);
+  const attached = $derived(layout?.style === "notch");
   const motion = $derived(app.system.reduce_motion ? (n?.animations === "off" ? "off" : "reduced") : (n?.animations ?? "smooth"));
   const dur = $derived(motion === "off" ? 0 : Math.round((motion === "smooth" ? 520 : 220) * (n?.animation_speed ?? 1)));
-  const dark = $derived(n?.theme === "nexus" ? app.dark : n?.theme !== "light");
+  // The Notch style is dark glass like a real notch unless Light is picked on purpose.
+  const dark = $derived(attached ? n?.theme !== "light" : n?.theme === "nexus" ? app.dark : n?.theme !== "light");
   const fmt = $derived(n ? clockFormatter(n, notch.status?.clock) : null);
   const time = $derived(fmt ? fmt.format(now) : "");
   const date = $derived(
@@ -52,7 +50,7 @@
   );
   const power = $derived(n?.show_battery ? (notch.status?.power ?? null) : null);
   const mode = $derived(notch.mode);
-  const radius = $derived(mode === "idle" ? h / 2 : mode === "event" ? Math.min(h / 2, 26) : 30);
+  const radius = $derived(layout ? layout.radius(mode, h) : `${h / 2}px`);
 
   // ---- theme on the root element ----
   $effect(() => {
@@ -61,7 +59,8 @@
     r.classList.add("notch-window");
     r.classList.toggle("n-dark", dark);
     r.classList.toggle("n-light", !dark);
-    const a = Math.max(0.55, 0.98 - n.translucency * 0.0042);
+    // A notch reads as part of the screen, so it stays a little more solid.
+    const a = Math.max(attached ? 0.74 : 0.55, 0.98 - n.translucency * 0.0042);
     r.style.setProperty("--n-bg", dark ? `rgba(14,14,17,${a})` : `rgba(250,250,252,${Math.min(0.97, a + 0.08)})`);
     r.style.setProperty("--n-accent", app.accent);
     r.style.setProperty("--n-dur", `${dur}ms`);
@@ -97,14 +96,9 @@
   // ---- input region: only the pill takes clicks and drops ----
   let sent = { x: 0, y: 0, w: 0, h: 0 };
   let shrinkTimer: ReturnType<typeof setTimeout> | null = null;
-  function rectFor(width: number, height: number) {
-    const pad = mode === "idle" ? 8 : 3; // a little extra around the idle pill so drags find it
-    const x = n?.position === "left" ? SIDE : n?.position === "right" ? CANVAS_W - SIDE - width : (CANVAS_W - width) / 2;
-    return { x: Math.max(0, x - pad), y: 0, w: width + pad * 2, h: height + pad };
-  }
   $effect(() => {
-    if (!ready) return;
-    const target = rectFor(w, h);
+    if (!ready || !layout) return;
+    const target = layout.inputRect(mode, w, h);
     // Growing: take the bigger area at once. Shrinking: keep it until the animation ends.
     const x1 = Math.min(sent.x, target.x);
     const union = sent.w ? { x: x1, y: 0, w: Math.max(sent.x + sent.w, target.x + target.w) - x1, h: Math.max(sent.h, target.h) } : target;
@@ -317,18 +311,20 @@
 
 <svelte:window onkeydown={onKey} ondragenter={onDragEnterDom} ondragover={onDragOverDom} ondragleave={onDragLeaveDom} ondrop={onDropDom} />
 
-{#if ready && n}
-  <div class="stage" class:left={n.position === "left"} class:right={n.position === "right"}>
+{#if ready && n && layout}
+  <div class="stage" class:left={layout.align === "left"} class:right={layout.align === "right"} class:attached>
+    <div class="shell" class:lift={mode !== "expanded" && mode !== "claude" && mode !== "drop"} style={`--n-shoulder:${layout.shoulder}px`}>
+    {#if layout.shoulder}<span class="shoulder l" aria-hidden="true"></span><span class="shoulder r" aria-hidden="true"></span>{/if}
     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
     <div class="pill" class:expanded={mode === "expanded" || mode === "claude"} class:claude={mode === "claude"} class:event={mode === "event"} class:drop={mode === "drop"} class:glow={n.accent_glow && mode !== "idle"}
       class:hot={notch.dragKind !== ""}
-      style={`width:${w}px;height:${h}px;border-radius:${radius}px${mode === "claude" && notch.claudeCurrent ? `;--n-accent:${CLAUDE_COLORS[notch.claudeCurrent.kind]}` : ""}`}
+      style={`width:${w}px;height:${h}px;border-radius:${radius}${mode === "claude" && notch.claudeCurrent ? `;--n-accent:${CLAUDE_COLORS[notch.claudeCurrent.kind]}` : ""}`}
       role="region" aria-label="NEXUS Notch"
       onpointerenter={enter} onpointerleave={leave} onclick={pillClick}>
       {#key mode === "claude" ? "claude" : mode === "expanded" ? "expanded" : mode === "event" ? `event-${notch.event?.id}` : mode}
         <div class="layer" use:measure in:tin out:tout>
           {#if mode === "idle"}
-            <button class="idle" style={`height:${sz.h}px;padding:0 ${sz.pad}px`} aria-label={`${time}${power ? `, battery ${Math.round(power.percent)}%${power.charging ? ", charging" : ""}` : ""}${notch.claude.length ? `. Claude is waiting for you (${notch.claude.length})` : ""}. Open NEXUS Notch`}
+            <button class="idle" style={`height:${layout.idle.h}px;min-width:${layout.idle.minW}px;padding:0 ${layout.idle.pad}px`} aria-label={`${time}${power ? `, battery ${Math.round(power.percent)}%${power.charging ? ", charging" : ""}` : ""}${notch.claude.length ? `. Claude is waiting for you (${notch.claude.length})` : ""}. Open NEXUS Notch`}
               onclick={pillClick}>
               <span class="time">{#key time}<span in:fade={{ duration: dur * 0.5 }}>{time}</span>{/key}</span>
               {#if date}<span class="date">{date}</span>{/if}
@@ -424,6 +420,7 @@
         </div>
       {/key}
     </div>
+    </div>
   </div>
 {/if}
 
@@ -473,12 +470,32 @@
     font-family: var(--font);
   }
   :global(html.n-dark) .pill { background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.05), transparent 45%); }
-  .pill:not(.expanded):not(.drop):hover { transform: scale(1.035); }
+  .shell { position: relative; pointer-events: none; transition: transform var(--n-dur-s) var(--n-ease); }
+  .shell.lift:hover { transform: scale(1.035); }
   .pill.glow { border-color: color-mix(in srgb, var(--n-accent) 38%, var(--n-border)); box-shadow: 0 1px 0 var(--n-highlight) inset, 0 12px 34px rgba(0, 0, 0, 0.38), 0 0 26px color-mix(in srgb, var(--n-accent) 22%, transparent); }
   .pill.hot { border-color: var(--n-accent); }
   .layer { position: absolute; top: 0; left: 50%; transform: translateX(-50%); width: max-content; }
   .stage.left .layer { left: 0; transform: none; }
   .stage.right .layer { left: auto; right: 0; transform: none; }
+
+  /* Notch style: part of the top edge. Flat top, no top border, rounded bottom, and
+     concave shoulders that blend it into the edge; it grows downwards from there. */
+  .stage.attached .shell { transform-origin: 50% 0; }
+  .stage.attached .shell.lift:hover { transform: scale(1.025, 1.08); }
+  .stage.attached .pill {
+    border-top-width: 0;
+    background-image: linear-gradient(0deg, rgba(255, 255, 255, 0.045), transparent 42%);
+    box-shadow: 0 -1px 0 var(--n-highlight) inset, 0 10px 26px rgba(0, 0, 0, 0.34), 0 2px 6px rgba(0, 0, 0, 0.16);
+  }
+  :global(html.n-dark) .stage.attached .pill { border-color: rgba(255, 255, 255, 0.07); }
+  .stage.attached .pill.glow {
+    border-color: color-mix(in srgb, var(--n-accent) 30%, rgba(255, 255, 255, 0.07));
+    box-shadow: 0 -1px 0 var(--n-highlight) inset, 0 14px 34px rgba(0, 0, 0, 0.4), 0 6px 24px color-mix(in srgb, var(--n-accent) 20%, transparent);
+  }
+  .stage.attached .pill.hot { border-color: var(--n-accent); }
+  .shoulder { position: absolute; top: 0; width: var(--n-shoulder); height: var(--n-shoulder); }
+  .shoulder.l { left: calc(1px - var(--n-shoulder)); background: radial-gradient(circle at 0 100%, transparent calc(var(--n-shoulder) - 0.5px), var(--n-bg) var(--n-shoulder)); }
+  .shoulder.r { right: calc(1px - var(--n-shoulder)); background: radial-gradient(circle at 100% 100%, transparent calc(var(--n-shoulder) - 0.5px), var(--n-bg) var(--n-shoulder)); }
 
   /* idle */
   .idle { display: flex; align-items: center; gap: 8px; min-width: 150px; background: none; border: 0; color: inherit; cursor: pointer; font: inherit; white-space: nowrap; }

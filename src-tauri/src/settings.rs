@@ -124,6 +124,13 @@ impl Default for AirDropSettings {
 #[serde(default)]
 pub struct NotchSettings {
     pub enabled: bool,
+    /// "island": a floating pill below the top edge (the original look).
+    /// "notch": attached to the top edge like a laptop's camera notch, always centred.
+    pub style: String,
+    /// Notch style only: width and height of the collapsed notch in logical pixels,
+    /// 0 = follow the Size setting. Not shown in Settings.
+    pub notch_width: u32,
+    pub notch_height: u32,
     /// "center" | "left" | "right"
     pub position: String,
     /// Monitor connector/model name, or "" to let KWin pick (the active screen).
@@ -200,10 +207,30 @@ impl Default for ShelfSettings {
     }
 }
 
+impl NotchSettings {
+    /// Attached to the top edge (Notch style) rather than floating (Island style).
+    pub fn attached(&self) -> bool {
+        self.style == "notch"
+    }
+
+    /// Where the window goes: the Notch style is always centred.
+    pub fn placement(&self) -> &str {
+        if self.attached() { "center" } else { self.position.as_str() }
+    }
+
+    /// Gap from the top edge: none for the Notch style.
+    pub fn top_gap(&self) -> i32 {
+        if self.attached() { 0 } else { self.margin_top }
+    }
+}
+
 impl Default for NotchSettings {
     fn default() -> Self {
         Self {
             enabled: true,
+            style: "island".into(),
+            notch_width: 0,
+            notch_height: 0,
             position: "center".into(),
             monitor: String::new(),
             margin_top: 6,
@@ -464,6 +491,15 @@ impl Settings {
         }
         self.ai.tools.max_rounds = self.ai.tools.max_rounds.clamp(1, 20);
         let n = &mut self.notch;
+        if !["island", "notch"].contains(&n.style.as_str()) {
+            n.style = "island".into();
+        }
+        if n.notch_width != 0 {
+            n.notch_width = n.notch_width.clamp(160, 600);
+        }
+        if n.notch_height != 0 {
+            n.notch_height = n.notch_height.clamp(24, 60);
+        }
         if !["center", "left", "right"].contains(&n.position.as_str()) {
             n.position = "center".into();
         }
@@ -573,6 +609,8 @@ mod tests {
         assert!(s.notch.enabled);
         assert_eq!(s.notch.position, "center");
         assert!(s.notch.features.shelf && s.notch.claude);
+        // ...and from before 1.6 no "style": the floating island.
+        assert_eq!(s.notch.style, "island");
     }
 
     #[test]
@@ -583,10 +621,24 @@ mod tests {
         s.notch.margin_top = -5;
         s.notch.shelf.max_items = 0;
         s.notch.clock_format = "36h".into();
+        s.notch.style = "dynamic".into();
+        s.notch.notch_width = 5000;
         let s = s.save(&db).unwrap();
+        assert_eq!(s.notch.style, "island");
+        assert_eq!(s.notch.notch_width, 600);
+        assert_eq!(s.notch.notch_height, 0);
         assert_eq!(s.notch.position, "center");
         assert_eq!(s.notch.margin_top, 0);
         assert_eq!(s.notch.shelf.max_items, 1);
         assert_eq!(s.notch.clock_format, "system");
+    }
+
+    #[test]
+    fn notch_style_is_attached_and_centred() {
+        let mut n = NotchSettings { position: "left".into(), margin_top: 12, ..Default::default() };
+        assert_eq!((n.placement(), n.top_gap()), ("left", 12));
+        n.style = "notch".into();
+        assert!(n.attached());
+        assert_eq!((n.placement(), n.top_gap()), ("center", 0));
     }
 }
