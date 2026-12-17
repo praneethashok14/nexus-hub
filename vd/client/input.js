@@ -3,11 +3,14 @@
 // them onto that screen. Keys go by their position (KeyboardEvent.code), so the computer's
 // own layout decides the character; text from an on-screen keyboard goes as text.
 //
-// Touch works two ways. "mouse" (the default): tap = click, hold = right click, drag =
-// drag, two fingers = scroll, two-finger tap = right click. "touch": the computer gets
+// Touch works two ways. "mouse" (the default, like the iPad itself): tap = click, swipe =
+// scroll (it glides on), hold a moment then move = drag, hold still = right click, two
+// fingers = scroll, two-finger tap = right click. "touch": the computer gets
 // touches as from a touchscreen. A mouse, trackpad or Apple Pencil always acts as a mouse.
 
-const LONG_PRESS_MS = 550;
+const HOLD_TO_DRAG_MS = 300; // hold this long before moving to drag instead of scroll
+const LONG_PRESS_MS = 700; // hold still this long for a right click
+const SCROLL_GAIN = 3; // desktop pixels scrolled per pixel the finger moves
 const MOVE_SLOP = 8; // CSS pixels a finger may wander before a tap becomes a drag
 const TWO_TAP_MS = 350;
 const FLUSH_MS = 8;
@@ -34,6 +37,7 @@ export class Control {
     this.touches = new Map(); // pointerId → {x, y, sx, sy, t}
     this.gesture = null; // touch-as-mouse gesture state
     this.scrollTimer = null;
+    this.glideFrame = null;
     this.bind();
   }
 
@@ -95,6 +99,8 @@ export class Control {
 
   /** Lets go of everything (also on the computer). */
   releaseAll() {
+    if (this.glideFrame != null) cancelAnimationFrame(this.glideFrame);
+    this.glideFrame = null;
     this.keys.clear();
     this.buttons.clear();
     this.touches.clear();
@@ -195,6 +201,9 @@ export class Control {
   }
 
   // ----- touch -----
+  // As on the iPad itself: a swipe scrolls (and keeps gliding), a tap clicks, holding a
+  // moment and then moving drags, holding still right-clicks. Two fingers scroll too;
+  // a two-finger tap right-clicks.
   touchDown(e, p) {
     const t = { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, p, t: performance.now() };
     this.touches.set(e.pointerId, t);
@@ -203,17 +212,27 @@ export class Control {
       this.flush();
       return;
     }
+    this.stopGlide();
     const g = this.gesture;
     if (!g) {
       // one finger: the pointer jumps there; what it becomes depends on what follows
       this.move(p);
       this.flush();
-      this.gesture = { kind: "pending", id: e.pointerId, start: p, at: t.t, timer: setTimeout(() => this.longPress(), LONG_PRESS_MS) };
-    } else if (g.kind === "pending" || g.kind === "two") {
-      // a second finger before the first moved: two-finger scroll or right click
+      this.gesture = {
+        kind: "pending",
+        id: e.pointerId,
+        start: p,
+        at: t.t,
+        armed: false,
+        armTimer: setTimeout(() => this.gesture?.kind === "pending" && (this.gesture.armed = true), HOLD_TO_DRAG_MS),
+        timer: setTimeout(() => this.longPress(), LONG_PRESS_MS),
+      };
+    } else if (g.kind === "pending" || g.kind === "scroll" || g.kind === "two") {
+      // a second finger: two-finger scroll, or a right click if nothing moves
       clearTimeout(g.timer);
+      clearTimeout(g.armTimer);
       const c = this.centroid();
-      this.gesture = { kind: "two", start: g.start, at: g.at, cx: c.x, cy: c.y, moved: g.moved ?? 0 };
+      this.gesture = { kind: "two", start: g.start, at: g.at, cx: c.x, cy: c.y, moved: g.kind === "pending" ? 0 : MOVE_SLOP, v: { x: 0, y: 0 }, last: performance.now() };
     }
   }
 
@@ -236,9 +255,56 @@ export class Control {
     this.flush();
   }
 
+  /** Scrolls by a finger movement of dx, dy (CSS pixels); content follows the finger. */
+  scrollBy(g, dx, dy) {
+    if (!dx && !dy) return;
+    const now = performance.now();
+    const dt = Math.max(1, now - g.last);
+    g.last = now;
+    // smoothed speed, for gliding on after the finger lifts
+    g.v.x = g.v.x * 0.6 + (dx / dt) * 0.4;
+    g.v.y = g.v.y * 0.6 + (dy / dt) * 0.4;
+    this.push({ k: "scroll", dx: -dx * SCROLL_GAIN, dy: -dy * SCROLL_GAIN });
+  }
+
+  /** Keeps scrolling after a flick, slowing down, like iPadOS. */
+  glide(v) {
+    this.stopGlide();
+    if (Math.hypot(v.x, v.y) < 0.25) {
+      this.push({ k: "scroll_stop" });
+      return;
+    }
+    let last = performance.now();
+    const step = (now) => {
+      const dt = Math.min(50, now - last);
+      last = now;
+      const dx = v.x * dt;
+      const dy = v.y * dt;
+      if (dx || dy) this.push({ k: "scroll", dx: -dx * SCROLL_GAIN, dy: -dy * SCROLL_GAIN });
+      const k = Math.pow(0.95, dt / 16);
+      v = { x: v.x * k, y: v.y * k };
+      if (Math.hypot(v.x, v.y) < 0.03 || !this.on) {
+        this.glideFrame = null;
+        this.push({ k: "scroll_stop" });
+        return;
+      }
+      this.glideFrame = requestAnimationFrame(step);
+    };
+    this.glideFrame = requestAnimationFrame(step);
+  }
+
+  stopGlide() {
+    if (this.glideFrame == null) return;
+    cancelAnimationFrame(this.glideFrame);
+    this.glideFrame = null;
+    this.push({ k: "scroll_stop" });
+  }
+
   touchMove(e) {
     const t = this.touches.get(e.pointerId);
     if (!t) return;
+    const px = t.x;
+    const py = t.y;
     t.x = e.clientX;
     t.y = e.clientY;
     const p = this.pos(e);
@@ -250,14 +316,25 @@ export class Control {
     if (!g) return;
     if (g.kind === "pending" && e.pointerId === g.id) {
       if (Math.hypot(t.x - t.sx, t.y - t.sy) < MOVE_SLOP) return;
-      // a drag: press where the finger came down, then follow it
       clearTimeout(g.timer);
-      g.kind = "drag";
-      this.move(g.start);
-      this.button(0, true);
+      clearTimeout(g.armTimer);
+      if (g.armed) {
+        // held, then moved: a drag, pressed where the finger came down
+        g.kind = "drag";
+        this.move(g.start);
+        this.button(0, true);
+      } else {
+        // a swipe: scroll, from where the finger is now (no jump)
+        g.kind = "scroll";
+        g.v = { x: 0, y: 0 };
+        g.last = performance.now();
+        return;
+      }
     }
     if (g.kind === "drag" && e.pointerId === g.id) {
       this.move(p);
+    } else if (g.kind === "scroll" && e.pointerId === g.id) {
+      this.scrollBy(g, t.x - px, t.y - py);
     } else if (g.kind === "two") {
       const c = this.centroid();
       const dx = c.x - g.cx;
@@ -265,8 +342,7 @@ export class Control {
       g.cx = c.x;
       g.cy = c.y;
       g.moved += Math.hypot(dx, dy);
-      // content follows the fingers, as on the iPad itself
-      if (dx || dy) this.push({ k: "scroll", dx: -dx, dy: -dy });
+      if (g.moved >= MOVE_SLOP) this.scrollBy(g, dx, dy);
     }
   }
 
@@ -283,10 +359,15 @@ export class Control {
     if (!g) return;
     if (g.kind === "pending" && e.pointerId === g.id) {
       clearTimeout(g.timer);
+      clearTimeout(g.armTimer);
       if (!cancelled) this.click(g.start, 0);
     } else if (g.kind === "drag" && e.pointerId === g.id) {
       this.move(this.pos(e));
       this.button(0, false);
+    } else if (g.kind === "scroll" && e.pointerId === g.id) {
+      // a finger resting before lifting means no flick
+      if (performance.now() - g.last > 80) g.v = { x: 0, y: 0 };
+      this.glide(g.v);
     } else if (g.kind === "two") {
       if (this.touches.size > 0) {
         // keep scrolling with the fingers that are left, from where they are
@@ -296,7 +377,10 @@ export class Control {
         return;
       }
       if (g.moved < MOVE_SLOP && performance.now() - g.at < TWO_TAP_MS + 300 && !cancelled) this.click(g.start, 2);
-      else this.push({ k: "scroll_stop" });
+      else {
+        if (performance.now() - g.last > 80) g.v = { x: 0, y: 0 };
+        this.glide(g.v);
+      }
     }
     if (this.touches.size === 0) this.gesture = null;
     this.flush();

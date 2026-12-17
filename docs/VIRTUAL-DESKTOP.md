@@ -233,8 +233,10 @@ root-equivalent for input).
   on a US layout. Everything a device holds (keys, buttons, touches) is let go when it
   stops, disconnects or loses permission.
 - Client (`vd/client/input.js`): mouse, trackpad and Apple Pencil act as a mouse (hover
-  moves the pointer). Touch acts as a mouse by default (tap = click, hold = right click,
-  drag = drag, two fingers = scroll, two-finger tap = right click) or as a touchscreen.
+  moves the pointer). Touch acts as a mouse by default, with iPadOS's own gestures: tap =
+  click, swipe = scroll (gliding on after a flick), hold 0.3 s then move = drag, hold still
+  0.7 s = right click, two fingers = scroll, two-finger tap = right click. Scrolling moves
+  3 desktop pixels per finger pixel. Or touch acts as a touchscreen.
   ⌘ acts as Ctrl on Apple devices. The bar hides; a small handle brings it back.
 - Test hook: `NEXUS_VD_TEST_EIS=<socket>` connects to an EIS server instead of the portal
   (tested in the cloud with reis's demo server, logging what arrives).

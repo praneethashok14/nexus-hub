@@ -740,7 +740,10 @@ function onInputState(m) {
   mv.controlPending = m.state === "waiting";
   if (m.state === "on") {
     control.setOn(true);
-    toast(mv.wantControl ? "" : "You can use the computer from here now.", 2500);
+    const tip = navigator.maxTouchPoints > 0 && control.touchMode === "mouse"
+      ? "You're in control. Tap to click, swipe to scroll, hold then move to drag, hold still or tap with two fingers to right-click."
+      : "You can use the computer from here now.";
+    toast(mv.wantControl ? "" : tip, 6000);
     mv.wantControl = true;
     localStorage.setItem("nexus-vd:control", "1");
     hideBarSoon();

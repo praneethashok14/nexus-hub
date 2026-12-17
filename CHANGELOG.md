@@ -10,8 +10,9 @@ a hardware or on-screen keyboard.
   (off by default; turning it off stops the device at once). Then press **Control** on the
   device. The first time, KDE asks whether NEXUS may control the input; the answer is kept
   until you reset it under Settings → Remote control.
-- Touch acts as a mouse (tap to click, hold or two-finger tap to right-click, drag to drag,
-  two fingers to scroll) or, if you pick it on the device, as a touchscreen.
+- Touch works like on the iPad itself: tap to click, swipe to scroll (a flick glides on),
+  hold a moment then move to drag, hold still or tap with two fingers to right-click. Two
+  fingers scroll too. If you pick it on the device, touch acts as a touchscreen instead.
 - Mouse, trackpad and Pencil move the pointer as you hover. ⌘ acts as Ctrl on Apple
   keyboards. **Keyboard** brings up the on-screen keyboard.
 - Input goes through KDE's remote desktop portal and libei; NEXUS needs no extra rights.
