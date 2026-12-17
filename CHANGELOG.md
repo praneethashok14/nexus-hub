@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.7.0 (unreleased)
+## 1.7.0 (2026-12-17)
 
 **Use the computer from your iPad.** A Virtual Desktop device can now control the computer
 while it shows a screen or is an extra display: touch, Apple Pencil, mouse or trackpad, and
