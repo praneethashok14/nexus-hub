@@ -5,6 +5,7 @@
   import { listen } from "@tauri-apps/api/event";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
   import { open } from "@tauri-apps/plugin-dialog";
+  import { IS_MAC } from "../lib/platform";
   import { app } from "../lib/state.svelte";
   import {
     api, errText, type AirDropCheck, type DropDevice, type DropHistory, type DropRequest, type DropSnapshot,
@@ -224,7 +225,7 @@
     {#if ds && !ds.enabled}
       <div class="empty">
         <div class="big">NEXUS Drop is off</div>
-        <p>Share files with phones and computers nearby through LocalSend and AirDrop.</p>
+        <p>Share files with phones and computers nearby through LocalSend{IS_MAC ? "" : " and AirDrop"}.</p>
         <button class="primary" onclick={() => { if (app.settings) { app.settings.drop.enabled = true; app.saveNow(); } }}>Turn on NEXUS Drop</button>
       </div>
     {/if}
@@ -251,6 +252,9 @@
           <label class="check"><input type="checkbox" bind:checked={app.settings.drop.localsend.https} onchange={() => app.save(0)} /> Encryption (HTTPS). Only turn off for devices whose LocalSend has encryption off.</label>
         </div>
         <h3 class="sub">AirDrop</h3>
+        {#if IS_MAC}
+        <p class="muted small">On a Mac, use AirDrop from Finder's Share menu. NEXUS Drop sends and receives with LocalSend here.</p>
+        {:else}
         <div class="form">
           <label class="check"><input type="checkbox" bind:checked={app.settings.drop.airdrop.enabled} onchange={() => { app.save(0); checkAirdrop(); }} /> Use AirDrop (needs OWL, OpenDrop and a Wi-Fi card that supports it)</label>
           <div class="row wrap">
@@ -259,6 +263,7 @@
           </div>
           <div><button onclick={checkAirdrop}><Icon name="ShieldCheck" size={16} /> Check AirDrop support</button></div>
         </div>
+        {/if}
       </div>
     {/if}
 

@@ -5,6 +5,7 @@
   // Ask AI, web search and Run command (which never runs without confirmation).
   import { onDestroy, onMount, tick } from "svelte";
   import { app, SECTIONS } from "../lib/state.svelte";
+  import { MOD } from "../lib/platform";
   import {
     api, type App, type Action, type Conversation, type Extension, type FileHit, type SettingPage,
     type ProviderInfo, type CmdEvent,
@@ -139,7 +140,7 @@
   }
 
   const commands: Item[] = $derived([
-    ...SECTIONS.map((s, i) => ({ key: `go:${s.id}`, title: `Go to ${s.label}`, meta: search ? "" : `Ctrl+${i + 1}`, group: "NEXUS", icon: s.icon, keywords: "dashboard section open", run: () => app.request("section", s.id), stay: true })),
+    ...SECTIONS.map((s, i) => ({ key: `go:${s.id}`, title: `Go to ${s.label}`, meta: search ? "" : `${MOD}+${i + 1}`, group: "NEXUS", icon: s.icon, keywords: "dashboard section open", run: () => app.request("section", s.id), stay: true })),
     { key: "dashboard", title: "Open NEXUS Dashboard", group: "NEXUS", icon: "LayoutGrid", keywords: "main window show nexus", run: () => app.request("section", app.section), stay: true },
     { key: "new-chat", title: "New AI chat", group: "NEXUS", icon: "Plus", keywords: "conversation ask", run: () => app.request("chat", "new"), stay: true },
     { key: "theme-dark", title: "Theme: Dark", group: "NEXUS", icon: "Moon", keywords: "appearance night", run: () => setTheme("dark") },
@@ -153,7 +154,7 @@
     { key: "reindex", title: "Rebuild the file search index", group: "NEXUS", icon: "RefreshCw", keywords: "files search refresh", run: async () => {
       await app.attempt(async () => { const n = await api.searchReindex(); app.toast(`Indexed ${n.toLocaleString()} files and folders`); });
     } },
-    ...(search ? [] : [{ key: "sidebar", title: "Toggle sidebar", meta: "Ctrl+B", group: "NEXUS", icon: "PanelLeftClose", run: () => { if (app.settings) { app.settings.sidebar.collapsed = !app.settings.sidebar.collapsed; app.save(0); } } }]),
+    ...(search ? [] : [{ key: "sidebar", title: "Toggle sidebar", meta: `${MOD}+B`, group: "NEXUS", icon: "PanelLeftClose", run: () => { if (app.settings) { app.settings.sidebar.collapsed = !app.settings.sidebar.collapsed; app.save(0); } } }]),
   ]);
 
   const actionItem = (a: Action): Item => ({
@@ -632,7 +633,7 @@
         <button class="btn primary" onclick={runCmd} disabled={!cmdText.trim()}>
           <Icon name="Play" size={14} /> {cmdState === "confirm" ? "Run" : "Run again"}
         </button>
-        <span class="muted small">or Ctrl+Enter</span>
+        <span class="muted small">or {MOD}+Enter</span>
       {/if}
       <span class="grow"></span>
       {#if exit}

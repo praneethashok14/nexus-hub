@@ -1,7 +1,9 @@
 //! API keys live only in the Secret Service (KDE Wallet on Plasma, or any other
-//! org.freedesktop.secrets provider). There is deliberately no file fallback.
+//! org.freedesktop.secrets provider), or the login Keychain on macOS. There is
+//! deliberately no file fallback.
 
 const SERVICE: &str = "nexus";
+const STORE: &str = if cfg!(target_os = "macos") { "the macOS Keychain" } else { "KDE Wallet / Secret Service" };
 
 fn entry(provider: &str) -> Result<keyring::Entry, String> {
     keyring::Entry::new(SERVICE, &format!("api-key:{provider}")).map_err(describe)
@@ -9,9 +11,12 @@ fn entry(provider: &str) -> Result<keyring::Entry, String> {
 
 fn describe(e: keyring::Error) -> String {
     match e {
-        keyring::Error::NoDefaultStore | keyring::Error::NoStorageAccess(_) | keyring::Error::PlatformFailure(_) => format!(
-            "Couldn't reach KDE Wallet / Secret Service ({e}). Make sure KDE Wallet is enabled in System Settings, then try again."
-        ),
+        keyring::Error::NoDefaultStore | keyring::Error::NoStorageAccess(_) | keyring::Error::PlatformFailure(_) if cfg!(target_os = "macos") => {
+            format!("Couldn't reach {STORE} ({e}). Allow NEXUS when macOS asks for Keychain access, then try again.")
+        }
+        keyring::Error::NoDefaultStore | keyring::Error::NoStorageAccess(_) | keyring::Error::PlatformFailure(_) => {
+            format!("Couldn't reach {STORE} ({e}). Make sure KDE Wallet is enabled in System Settings, then try again.")
+        }
         other => other.to_string(),
     }
 }
@@ -43,5 +48,5 @@ pub fn available() -> Result<(), String> {
     keyring::Entry::store_status()
         .as_ref()
         .map(|_| ())
-        .map_err(|e| format!("KDE Wallet / Secret Service is not available: {e}"))
+        .map_err(|e| format!("{STORE} is not available: {e}"))
 }

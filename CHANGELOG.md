@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+**macOS port (preview).** NEXUS builds as NEXUS.app / a .dmg for macOS 11 and later.
+
+- Nexus Search opens with **Option+Space** (Cmd+Space is Spotlight). NEXUS registers it
+  itself while it's running.
+- Apps in Search and on Home come from /Applications, ~/Applications and the system apps,
+  with their icons; they open with `open`. Opening files and links uses `open` too.
+- macOS versions of the built-in Quick Actions (Terminal, Finder, System Settings, Sleep,
+  screenshots, Wi-Fi, Downloads, Software Update, Homebrew, man pages).
+- API keys in the login Keychain, notifications through Notification Center, light/dark
+  and accent colour from macOS, Start at login as a LaunchAgent, ⌘ in shortcut hints, and
+  clicking the Dock icon brings the Dashboard back.
+- The NEXUS Notch, Virtual Desktop and the OpenDrop-based AirDrop stay Linux-only for now
+  and are hidden on a Mac.
+- CI builds the .dmg on a Mac on every push. Nothing changes on Linux.
+
 ## 1.7.0 (2026-12-17)
 
 **Use the computer from your iPad.** A Virtual Desktop device can now control the computer

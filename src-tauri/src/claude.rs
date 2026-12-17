@@ -499,7 +499,7 @@ fn wanted(db: &crate::db::Db) -> bool {
 /// Call after the Notch settings change: gives waiting requests back to Claude if the
 /// Notch can't show them any more.
 pub fn settings_changed(app: &AppHandle, s: &crate::settings::Settings) {
-    if s.notch.enabled && s.notch.claude {
+    if s.notch.enabled && crate::notch::SUPPORTED && s.notch.claude {
         return;
     }
     let all: Vec<Entry> = std::mem::take(&mut *pending());

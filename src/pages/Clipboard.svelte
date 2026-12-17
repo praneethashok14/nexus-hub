@@ -5,6 +5,7 @@
   import { ago } from "../lib/format";
   import { confirmAsk } from "../lib/dialogs";
   import Icon from "../components/Icon.svelte";
+  import { IS_MAC } from "../lib/platform";
 
   let { active }: { active: boolean } = $props();
   let clips = $state<Clip[]>([]);
@@ -76,7 +77,7 @@
     {:else if paused}
       <div class="notice card small">Recording is paused. New copies aren't saved until you resume.</div>
     {/if}
-    {#if klipper === false && enabled}
+    {#if klipper === false && enabled && !IS_MAC}
       <div class="notice card small muted">Plasma's clipboard (Klipper) isn't reachable, so NEXUS reads the clipboard directly. On Wayland that may only work while NEXUS is focused.</div>
     {/if}
     <div class="list">

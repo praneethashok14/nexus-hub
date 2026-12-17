@@ -28,6 +28,9 @@ use std::sync::Mutex;
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
 
 pub const LABEL: &str = "notch";
+/// The Notch needs click-through input regions and layer-shell / X11 dock windows, which
+/// only the Linux backend has. Elsewhere (macOS) it stays off whatever the setting says.
+pub const SUPPORTED: bool = cfg!(target_os = "linux");
 /// Logical size of the transparent canvas the pill lives in.
 pub const CANVAS_W: f64 = 760.0;
 pub const CANVAS_H: f64 = 520.0;
@@ -226,7 +229,7 @@ pub fn monitor_names() -> Vec<String> {
 pub fn sync(app: &AppHandle, s: &Settings) {
     let n = s.notch.clone();
     let existing = app.get_webview_window(LABEL);
-    match (n.enabled, existing) {
+    match (n.enabled && SUPPORTED, existing) {
         (false, Some(w)) => {
             let _ = w.destroy();
         }

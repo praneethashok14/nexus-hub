@@ -201,12 +201,16 @@ fn rename_noreplace(from: &Path, to: &Path) -> io::Result<()> {
     let a = std::ffi::CString::new(from.as_os_str().as_bytes()).map_err(io::Error::other)?;
     let b = std::ffi::CString::new(to.as_os_str().as_bytes()).map_err(io::Error::other)?;
     // SAFETY: both are valid NUL-terminated paths.
+    #[cfg(target_os = "linux")]
     let r = unsafe { libc::renameat2(libc::AT_FDCWD, a.as_ptr(), libc::AT_FDCWD, b.as_ptr(), libc::RENAME_NOREPLACE) };
+    // SAFETY: as above. macOS spells it renamex_np(RENAME_EXCL).
+    #[cfg(target_os = "macos")]
+    let r = unsafe { libc::renamex_np(a.as_ptr(), b.as_ptr(), libc::RENAME_EXCL) };
     if r == 0 {
         return Ok(());
     }
     let err = io::Error::last_os_error();
-    if err.raw_os_error() == Some(libc::EINVAL) || err.raw_os_error() == Some(libc::ENOSYS) {
+    if matches!(err.raw_os_error(), Some(libc::EINVAL | libc::ENOSYS | libc::ENOTSUP)) {
         // File system without RENAME_NOREPLACE: check, then rename.
         if to.exists() {
             return Err(io::Error::from(io::ErrorKind::AlreadyExists));

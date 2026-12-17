@@ -23,6 +23,22 @@ Or build it yourself from this folder:
 cd aur && makepkg -si
 ```
 
+## macOS (preview)
+
+NEXUS also builds for macOS 11 or later. There, Nexus Search opens with **Option+Space**
+(Cmd+Space stays Spotlight's), apps come from the Applications folders, API keys go in the
+login Keychain, and "Start at login" adds a LaunchAgent. Shortcut hints show ⌘ instead of
+Ctrl. The NEXUS Notch, Virtual Desktop and NEXUS Drop's OpenDrop-based AirDrop are Linux-only
+for now and hidden on a Mac (Drop still sends and receives with LocalSend).
+
+```sh
+npm ci
+npx tauri build --bundles app,dmg   # NEXUS.app and a .dmg in src-tauri/target/release/bundle/
+```
+
+The CI's `macos` job builds the same .dmg on every push. It isn't signed, so the first time
+right-click NEXUS.app → Open (or run `xattr -cr /Applications/NEXUS.app`).
+
 ## Run from source
 
 ```sh
@@ -37,7 +53,7 @@ npm run tauri build -- --no-bundle   # release binary in src-tauri/target/releas
 | Keys | What |
 |---|---|
 | Ctrl+1 … Ctrl+9 | Open a section (order follows the sidebar) |
-| Meta+Space | Nexus Search (anywhere) |
+| Meta+Space (Option+Space on macOS) | Nexus Search (anywhere) |
 | Ctrl+K | Command palette inside the Dashboard |
 | Ctrl+B | Collapse the sidebar |
 | Ctrl+, | Settings |

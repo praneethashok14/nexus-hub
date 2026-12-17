@@ -270,9 +270,13 @@ fn run_key(s: &Settings) -> String {
     format!("{}|{}|{}|{}", super::device_name(s), s.drop.receive, s.drop.airdrop.interface, s.drop.airdrop.python)
 }
 
+/// This AirDrop goes through OWL and OpenDrop on Linux. A Mac has the real AirDrop in
+/// Finder's Share menu, and OWL can't share the Wi-Fi card with it, so it stays off there.
+const SUPPORTED: bool = cfg!(target_os = "linux");
+
 /// Start, restart or stop the helper to match the settings.
 pub async fn apply(svc: &DropSvc, s: &Settings) {
-    if !s.drop.enabled || !s.drop.airdrop.enabled {
+    if !s.drop.enabled || !s.drop.airdrop.enabled || !SUPPORTED {
         stop(svc, "cancelled", None).await;
         svc.set_status("airdrop", "off", "");
         return;
@@ -298,7 +302,7 @@ pub async fn apply(svc: &DropSvc, s: &Settings) {
 /// Every 20 s while AirDrop is on but not running: OWL may have started since.
 pub async fn housekeeping(svc: &DropSvc) {
     let s = svc.settings();
-    if !s.drop.enabled || !s.drop.airdrop.enabled {
+    if !s.drop.enabled || !s.drop.airdrop.enabled || !SUPPORTED {
         return;
     }
     if svc.ad.bridge.lock().await.is_none() {
@@ -308,7 +312,7 @@ pub async fn housekeeping(svc: &DropSvc) {
 
 pub async fn refresh(svc: &DropSvc) {
     let s = svc.settings();
-    if s.drop.enabled && s.drop.airdrop.enabled {
+    if s.drop.enabled && s.drop.airdrop.enabled && SUPPORTED {
         if svc.ad.bridge.lock().await.is_none() {
             apply(svc, &s).await;
         } else {

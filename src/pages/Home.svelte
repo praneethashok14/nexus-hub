@@ -1,6 +1,7 @@
 <script lang="ts">
   import { convertFileSrc } from "@tauri-apps/api/core";
   import { app } from "../lib/state.svelte";
+  import { MOD } from "../lib/platform";
   import { sys } from "../lib/sysdata.svelte";
   import { api, type Action, type App, type Conversation, type Extension, type Widget } from "../lib/api";
   import { bytes, rate, pct, duration, ago } from "../lib/format";
@@ -195,7 +196,7 @@
                 <div class="hello">{greeting}</div>
                 <div class="muted">{now.toLocaleDateString([], { weekday: "long", day: "numeric", month: "long", year: "numeric" })} · {now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</div>
               </div>
-              <button onclick={() => (app.paletteOpen = true)}><Icon name="Search" size={16} /> Search or run… <span class="muted small">Ctrl K</span></button>
+              <button onclick={() => (app.paletteOpen = true)}><Icon name="Search" size={16} /> Search or run… <span class="muted small">{MOD} K</span></button>
             </div>
           {:else if w.kind === "status"}
             <h3><Icon name="Gauge" size={16} /> System</h3>

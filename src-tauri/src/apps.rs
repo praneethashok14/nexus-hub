@@ -1,4 +1,5 @@
 //! Installed applications from .desktop files, their icons, and launching them.
+//! On macOS: the .app bundles in the Applications folders (see `mac` below).
 
 use crate::db::{now, Db};
 use crate::desktop::{ini_get, which};
@@ -95,6 +96,7 @@ pub fn parse_desktop(id: &str, path: &Path, text: &str) -> Option<App> {
     })
 }
 
+#[cfg(not(target_os = "macos"))]
 fn scan() -> Vec<App> {
     let mut seen: HashMap<String, ()> = HashMap::new();
     let mut apps = vec![];
@@ -228,6 +230,22 @@ pub fn clean_exec(exec: &str) -> Vec<String> {
 
 pub fn launch(db: &Db, id: &str) -> Result<(), String> {
     let app = find(id).ok_or_else(|| format!("App {id} not found"))?;
+    #[cfg(target_os = "macos")]
+    std::process::Command::new("open").arg(&app.path).spawn().map_err(|e| format!("Couldn't open {}: {e}", app.name))?;
+    #[cfg(not(target_os = "macos"))]
+    launch_desktop_file(&app)?;
+    db.conn()
+        .execute(
+            "INSERT INTO recent_apps(desktop_id,last_used,count) VALUES(?1,?2,1)
+             ON CONFLICT(desktop_id) DO UPDATE SET last_used=excluded.last_used, count=count+1",
+            rusqlite::params![id, now()],
+        )
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn launch_desktop_file(app: &App) -> Result<(), String> {
     let launched = if which("kioclient") {
         std::process::Command::new("kioclient").args(["exec", &app.path]).spawn().is_ok()
     } else if which("gio") {
@@ -242,13 +260,6 @@ pub fn launch(db: &Db, id: &str) -> Result<(), String> {
         let (bin, rest) = args.split_first().ok_or("Empty Exec line")?;
         std::process::Command::new(bin).args(rest).spawn().map_err(|e| e.to_string())?;
     }
-    db.conn()
-        .execute(
-            "INSERT INTO recent_apps(desktop_id,last_used,count) VALUES(?1,?2,1)
-             ON CONFLICT(desktop_id) DO UPDATE SET last_used=excluded.last_used, count=count+1",
-            rusqlite::params![id, now()],
-        )
-        .map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -263,6 +274,129 @@ pub fn recent(db: &Db, limit: usize) -> Vec<App> {
     };
     let all = list();
     ids.iter().filter_map(|id| all.iter().find(|a| &a.id == id).cloned()).take(limit).collect()
+}
+
+// ---- macOS: .app bundles ----
+
+#[cfg(target_os = "macos")]
+fn scan() -> Vec<App> {
+    mac::scan()
+}
+
+#[cfg(target_os = "macos")]
+mod mac {
+    use super::App;
+    use std::path::{Path, PathBuf};
+    use std::process::{Command, Stdio};
+
+    fn roots() -> Vec<PathBuf> {
+        let mut v: Vec<PathBuf> =
+            ["/Applications", "/Applications/Utilities", "/System/Applications", "/System/Applications/Utilities", "/System/Library/CoreServices/Applications"]
+                .iter()
+                .map(PathBuf::from)
+                .collect();
+        if let Some(h) = dirs::home_dir() {
+            v.push(h.join("Applications"));
+        }
+        v
+    }
+
+    /// Where converted icons are kept (inside the asset protocol's scope in tauri.macos.conf.json).
+    fn icon_dir() -> Option<PathBuf> {
+        Some(dirs::cache_dir()?.join("nexus").join("app-icons"))
+    }
+
+    fn plist_value(app: &Path, key: &str) -> Option<String> {
+        let out = Command::new("plutil")
+            .args(["-extract", key, "raw", "-o", "-"])
+            .arg(app.join("Contents/Info.plist"))
+            .stderr(Stdio::null())
+            .output()
+            .ok()?;
+        let v = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        (out.status.success() && !v.is_empty()).then_some(v)
+    }
+
+    /// The app's icon as a 64px PNG, converted once with `sips` and cached by bundle path.
+    fn icon_for(app: &Path, stem: &str) -> Option<String> {
+        let dir = icon_dir()?;
+        let key: String = app.to_string_lossy().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
+        let png = dir.join(format!("{key}.png"));
+        let fresh = |p: &Path| {
+            let (Ok(a), Ok(b)) = (std::fs::metadata(p).and_then(|m| m.modified()), std::fs::metadata(app).and_then(|m| m.modified())) else { return false };
+            a >= b
+        };
+        if fresh(&png) {
+            return Some(png.to_string_lossy().to_string());
+        }
+        let mut file = plist_value(app, "CFBundleIconFile").unwrap_or_else(|| stem.to_string());
+        if !file.ends_with(".icns") {
+            file.push_str(".icns");
+        }
+        let icns = app.join("Contents/Resources").join(file);
+        if !icns.is_file() {
+            return None;
+        }
+        std::fs::create_dir_all(&dir).ok()?;
+        let ok = Command::new("sips")
+            .args(["-s", "format", "png", "-Z", "64"])
+            .arg(&icns)
+            .arg("--out")
+            .arg(&png)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success());
+        ok.then(|| png.to_string_lossy().to_string())
+    }
+
+    static SEEN: std::sync::Mutex<Option<std::collections::HashMap<PathBuf, (std::time::SystemTime, App)>>> = std::sync::Mutex::new(None);
+
+    pub fn scan() -> Vec<App> {
+        let mut seen = std::collections::HashSet::new();
+        let mut apps = vec![];
+        for root in roots() {
+            let Ok(rd) = std::fs::read_dir(&root) else { continue };
+            for e in rd.flatten() {
+                let p = e.path();
+                if p.extension().and_then(|x| x.to_str()) != Some("app") {
+                    continue;
+                }
+                let stem = p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+                if stem.is_empty() || !seen.insert(stem.clone()) {
+                    continue; // /Applications wins over the system copies
+                }
+                // Reading Info.plist and converting icons runs a few tools per app: keep
+                // the result until the bundle changes.
+                let mtime = std::fs::metadata(&p).and_then(|m| m.modified()).ok();
+                let mut guard = SEEN.lock().unwrap();
+                let cache = guard.get_or_insert_with(Default::default);
+                if let Some((t, app)) = cache.get(&p) {
+                    if Some(*t) == mtime {
+                        apps.push(app.clone());
+                        continue;
+                    }
+                }
+                let name = plist_value(&p, "CFBundleDisplayName").filter(|n| !n.contains('$')).unwrap_or_else(|| stem.clone());
+                let id = plist_value(&p, "CFBundleIdentifier").unwrap_or_else(|| p.to_string_lossy().to_string());
+                let app = App {
+                    icon: icon_for(&p, &stem),
+                    id,
+                    keywords: if name != stem { stem.clone() } else { String::new() },
+                    name,
+                    generic: String::new(),
+                    comment: String::new(),
+                    path: p.to_string_lossy().to_string(),
+                };
+                if let Some(t) = mtime {
+                    cache.insert(p.clone(), (t, app.clone()));
+                }
+                apps.push(app);
+            }
+        }
+        apps.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+        apps
+    }
 }
 
 #[cfg(test)]

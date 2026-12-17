@@ -4,6 +4,7 @@
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { app, SECTIONS, type SectionId } from "./lib/state.svelte";
   import { api, type Settings } from "./lib/api";
+  import { MOD } from "./lib/platform";
   import Icon from "./components/Icon.svelte";
   import Palette from "./components/Palette.svelte";
   import Toasts from "./components/Toasts.svelte";
@@ -114,7 +115,7 @@
     <nav class="sidebar" aria-label="Sections">
       <div class="brand">
         {#if !collapsed}<img class="logo-mark" src={logoMark} alt="" width="26" height="26" /><span class="logo">NEXUS</span>{/if}
-        <button class="ghost icon" title={collapsed ? "Expand sidebar (Ctrl+B)" : "Collapse sidebar (Ctrl+B)"} onclick={toggleSidebar}>
+        <button class="ghost icon" title={collapsed ? `Expand sidebar (${MOD}+B)` : `Collapse sidebar (${MOD}+B)`} onclick={toggleSidebar}>
           <Icon name={collapsed ? "PanelLeftOpen" : "PanelLeftClose"} />
         </button>
       </div>
@@ -123,7 +124,7 @@
           class="nav ghost"
           class:current={app.section === item.id}
           onclick={() => app.go(item.id)}
-          title={`${item.label}${i < 9 ? ` (Ctrl+${i + 1})` : ""}`}
+          title={`${item.label}${i < 9 ? ` (${MOD}+${i + 1})` : ""}`}
           aria-current={app.section === item.id ? "page" : undefined}
         >
           <Icon name={item.icon} size={19} />
@@ -134,9 +135,9 @@
         </button>
       {/each}
       <div class="grow"></div>
-      <button class="nav ghost" onclick={() => (app.paletteOpen = true)} title="Command palette (Ctrl+K)">
+      <button class="nav ghost" onclick={() => (app.paletteOpen = true)} title={`Command palette (${MOD}+K)`}>
         <Icon name="Search" size={19} />
-        {#if !collapsed}<span class="grow ellipsis">Search…</span><span class="key">Ctrl K</span>{/if}
+        {#if !collapsed}<span class="grow ellipsis">Search…</span><span class="key">{MOD} K</span>{/if}
       </button>
     </nav>
     <main>

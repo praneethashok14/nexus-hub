@@ -106,6 +106,8 @@ pub struct AppInfo {
     extensions_dir: String,
     wallet: Result<(), String>,
     session: String,
+    /// "linux" | "macos": the frontend hides what the platform doesn't have.
+    os: &'static str,
 }
 
 #[tauri::command]
@@ -117,6 +119,7 @@ pub async fn app_info() -> AppInfo {
         extensions_dir: extensions::user_dir().to_string_lossy().to_string(),
         wallet,
         session: std::env::var("XDG_SESSION_TYPE").unwrap_or_default(),
+        os: std::env::consts::OS,
     }
 }
 

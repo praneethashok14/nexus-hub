@@ -1,7 +1,7 @@
 [package]
 name = "nexus"
 version = "1.7.0"
-description = "A productivity hub for the Linux desktop"
+description = "A productivity hub for the Linux and macOS desktop"
 authors = ["Praneeth"]
 license = "MIT"
 edition = "2021"
@@ -15,7 +15,8 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2.8", features = [] }
 
 [dependencies]
-tauri = { version = "2.13", features = ["tray-icon", "image-png", "protocol-asset"] }
+# macos-private-api: transparent windows (Nexus Search) on macOS; does nothing on Linux.
+tauri = { version = "2.13", features = ["tray-icon", "image-png", "protocol-asset", "macos-private-api"] }
 tauri-plugin-single-instance = "2.5"
 tauri-plugin-opener = "2.7"
 tauri-plugin-dialog = "2.9"
@@ -58,6 +59,11 @@ nexus-vd = { path = "../vd", default-features = false }
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.19"
 libloading = "0.9"
+
+# macOS: Nexus Search on Option+Space (Cmd+Space is Spotlight). Linux gets its
+# shortcut from Plasma's kglobalaccel instead (data/*.desktop).
+[target.'cfg(target_os = "macos")'.dependencies]
+tauri-plugin-global-shortcut = "2"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["net", "io-util"] }

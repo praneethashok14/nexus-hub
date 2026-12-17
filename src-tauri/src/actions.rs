@@ -47,6 +47,25 @@ const fn b(id: &'static str, name: &'static str, icon: &'static str, cmd: &'stat
     Builtin { id, name, icon, kind: "command", cmd, needs, description, keywords, category, arg: None }
 }
 
+#[cfg(target_os = "macos")]
+const BUILTINS: &[Builtin] = &[
+    b("terminal", "Open Terminal", "terminal", "open -a Terminal", "open", "Open a new Terminal window", "console shell zsh terminal cli", "Apps"),
+    b("finder", "Open Finder", "folder", "open \"$HOME\"", "open", "Open your home folder in Finder", "files file manager explorer finder", "Apps"),
+    b("settings", "Open System Settings", "settings-2", "open -b com.apple.systempreferences", "open", "macOS System Settings", "preferences control panel configure", "System"),
+    b("info", "Show system information", "info", "open -a 'System Information'", "open", "Hardware and software details", "about specs hardware cpu gpu", "System"),
+    b("bluetooth", "Toggle Bluetooth", "bluetooth", "if [ \"$(blueutil -p)\" = 1 ]; then blueutil -p 0; else blueutil -p 1; fi", "blueutil", "Turn Bluetooth on or off (needs blueutil from Homebrew)", "bt wireless headphones on off", "System"),
+    b("wifi", "Toggle Wi-Fi", "wifi", "dev=$(networksetup -listallhardwareports | awk '/Wi-Fi/{getline; print $2}'); if networksetup -getairportpower \"$dev\" | grep -q On; then networksetup -setairportpower \"$dev\" off; else networksetup -setairportpower \"$dev\" on; fi", "networksetup", "Turn Wi-Fi on or off", "wireless network internet wlan on off", "System"),
+    b("lock", "Lock screen", "lock", "pmset displaysleepnow", "pmset", "Turn the display off (locks if a password is required after sleep)", "lock away screen", "Session"),
+    b("suspend", "Sleep", "moon", "pmset sleepnow", "pmset", "Put the Mac to sleep", "suspend sleep standby", "Session"),
+    b("screenshot", "Screenshot of an area", "scan", "screencapture -i \"$HOME/Desktop/Screenshot $(date '+%Y-%m-%d at %H.%M.%S').png\"", "screencapture", "Select a region to capture to the Desktop", "capture screen print region", "Tools"),
+    b("screenshot-full", "Screenshot of the screen", "monitor", "screencapture \"$HOME/Desktop/Screenshot $(date '+%Y-%m-%d at %H.%M.%S').png\"", "screencapture", "Capture the whole screen to the Desktop", "capture screen print fullscreen", "Tools"),
+    b("downloads", "Open Downloads", "download", "open \"$HOME/Downloads\"", "open", "Open your Downloads folder", "downloads folder", "Places"),
+    b("updates", "Software Update", "refresh-cw", "open 'x-apple.systempreferences:com.apple.Software-Update-Settings.extension'", "open", "Check for macOS updates", "upgrade update software", "System"),
+    Builtin { id: "brew", name: "Search Homebrew", icon: "package", kind: "url", cmd: "https://formulae.brew.sh/formula/{arg}", needs: "", description: "Look up a formula on formulae.brew.sh", keywords: "brew homebrew package", category: "Web", arg: Some("formula") },
+    Builtin { id: "man", name: "Open a manual page", icon: "book", kind: "command", cmd: "open x-man-page://{arg}", needs: "open", description: "Read a man page in Terminal", keywords: "man manual help docs", category: "Tools", arg: Some("command") },
+];
+
+#[cfg(not(target_os = "macos"))]
 const BUILTINS: &[Builtin] = &[
     b("terminal", "Open terminal", "terminal", "konsole", "konsole", "Open a new Konsole window", "console shell bash konsole cli", "Apps"),
     b("dolphin", "Open Dolphin", "folder", "dolphin", "dolphin", "Open the file manager in your home folder", "files file manager explorer", "Apps"),

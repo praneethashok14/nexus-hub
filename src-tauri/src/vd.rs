@@ -52,6 +52,10 @@ pub async fn call(cmd: &str, args: Value, limit: Duration) -> Result<Value, Stri
     }
 }
 
+/// The host service captures the screen through the ScreenCast portal and injects input
+/// with libei, so it only exists on Linux (KDE Plasma). On macOS it stays off.
+pub const SUPPORTED: bool = cfg!(target_os = "linux");
+
 /// Where the service binary is: `NEXUS_VD_HOST`, next to `nexus`, or the packaged path.
 fn host_binary() -> Option<PathBuf> {
     let mut c: Vec<PathBuf> = Vec::new();
@@ -114,7 +118,7 @@ impl VdService {
     pub async fn apply(self: &Arc<Self>) {
         let gen = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
         let s = self.settings();
-        if !s.vd.enabled {
+        if !s.vd.enabled || !SUPPORTED {
             let _ = call("shutdown", Value::Null, Duration::from_secs(2)).await;
             self.set_error(None);
             self.emit("vd-changed", Value::Null);

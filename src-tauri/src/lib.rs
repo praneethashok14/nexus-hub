@@ -104,7 +104,11 @@ fn handle_cli(app: &AppHandle, args: &[String]) {
     }
 }
 
-/// Nexus Search: the small floating window (Meta+Space). Pressing the shortcut
+/// Keyboard shortcut for Nexus Search: Meta+Space on Linux (set through Plasma),
+/// Option+Space on macOS (Cmd+Space is Spotlight; NEXUS registers it itself).
+pub const SEARCH_SHORTCUT: &str = if cfg!(target_os = "macos") { "Option+Space" } else { "Meta+Space" };
+
+/// Nexus Search: the small floating window (Meta+Space / Option+Space). Pressing the shortcut
 /// again while it's open closes it.
 pub(crate) fn toggle_search(app: &AppHandle) {
     let Some(w) = app.get_webview_window("search") else { return };
@@ -113,6 +117,9 @@ pub(crate) fn toggle_search(app: &AppHandle) {
         return;
     }
     let _ = w.center();
+    // macOS: open on the Space you're on (and over full-screen apps), not the one it was last on.
+    #[cfg(target_os = "macos")]
+    let _ = w.set_visible_on_all_workspaces(true);
     let _ = w.show();
     let _ = w.set_always_on_top(true);
     let _ = w.set_focus();
@@ -156,10 +163,12 @@ pub fn run() {
     }
     let start_hidden = args.iter().any(|a| a == "--hidden" || a == "--search");
 
-    tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
-            handle_cli(app, &argv);
-        }))
+    let builder = tauri::Builder::default().plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+        handle_cli(app, &argv);
+    }));
+    #[cfg(target_os = "macos")]
+    let builder = builder.plugin(mac_search_shortcut());
+    builder
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState {
@@ -174,9 +183,14 @@ pub fn run() {
             let handle = app.handle().clone();
             let show = MenuItem::with_id(app, "show", "Show NEXUS", true, None::<&str>)?;
             let search = MenuItem::with_id(app, "search", "Nexus Search", true, None::<&str>)?;
-            let notch_item = MenuItem::with_id(app, "notch", "Show/Hide NEXUS Notch", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&show, &search, &notch_item, &quit])?;
+            // The Notch is Linux-only for now (it needs layer-shell / X11 dock windows).
+            let menu = if notch::SUPPORTED {
+                let notch_item = MenuItem::with_id(app, "notch", "Show/Hide NEXUS Notch", true, None::<&str>)?;
+                Menu::with_items(app, &[&show, &search, &notch_item, &quit])?
+            } else {
+                Menu::with_items(app, &[&show, &search, &quit])?
+            };
             TrayIconBuilder::with_id("nexus")
                 .icon(app.default_window_icon().cloned().expect("icon"))
                 .tooltip("NEXUS")
@@ -246,7 +260,7 @@ pub fn run() {
                 let state = window.state::<AppState>();
                 let s = settings::Settings::load(&state.db);
                 // With the Notch on, closing the Dashboard keeps NEXUS (and the Notch) running.
-                if window.label() != "main" || s.startup.close_to_tray || s.notch.enabled {
+                if window.label() != "main" || s.startup.close_to_tray || s.notch.enabled && notch::SUPPORTED {
                     let _ = window.hide();
                 } else {
                     // The hidden search window would otherwise keep NEXUS running.
@@ -393,12 +407,33 @@ pub fn run() {
         ])
         .build(tauri::generate_context!())
         .expect("error while running NEXUS")
-        .run(|_app, ev| {
-            if let tauri::RunEvent::Exit = ev {
-                // No network port stays open without the Hub there to approve devices.
-                vd::stop_blocking();
-            }
+        .run(|_app, ev| match ev {
+            // No network port stays open without the Hub there to approve devices.
+            tauri::RunEvent::Exit => vd::stop_blocking(),
+            // macOS: clicking the Dock icon brings the Dashboard back.
+            #[cfg(target_os = "macos")]
+            tauri::RunEvent::Reopen { .. } => show_main(_app),
+            _ => {}
         });
+}
+
+/// macOS: Option+Space toggles Nexus Search from anywhere.
+#[cfg(target_os = "macos")]
+fn mac_search_shortcut() -> tauri::plugin::TauriPlugin<tauri::Wry> {
+    use tauri_plugin_global_shortcut::{Code, Modifiers, Shortcut, ShortcutState};
+    let opt_space = Shortcut::new(Some(Modifiers::ALT), Code::Space);
+    tauri_plugin_global_shortcut::Builder::new()
+        .with_shortcut(opt_space)
+        .unwrap_or_else(|e| {
+            log::warn!("couldn't register {SEARCH_SHORTCUT}: {e}");
+            tauri_plugin_global_shortcut::Builder::new()
+        })
+        .with_handler(move |app, shortcut, ev| {
+            if *shortcut == opt_space && ev.state() == ShortcutState::Pressed {
+                toggle_search(app);
+            }
+        })
+        .build()
 }
 
 #[cfg(test)]

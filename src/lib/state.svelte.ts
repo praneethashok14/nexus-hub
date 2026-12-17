@@ -1,6 +1,7 @@
 import { api, errText, type Settings, type SystemTheme } from "./api";
+import { HAS_VD } from "./platform";
 
-export const SECTIONS = [
+const ALL_SECTIONS = [
   { id: "home", label: "Home", icon: "House" },
   { id: "chat", label: "AI Chat", icon: "MessageSquare" },
   { id: "palette", label: "Command Palette", icon: "Command" },
@@ -13,7 +14,9 @@ export const SECTIONS = [
   { id: "extensions", label: "Extensions", icon: "Puzzle" },
   { id: "settings", label: "Settings", icon: "Settings" },
 ] as const;
-export type SectionId = (typeof SECTIONS)[number]["id"];
+export type SectionId = (typeof ALL_SECTIONS)[number]["id"];
+/** The sections this computer has (Virtual Desktop is Linux-only). */
+export const SECTIONS = ALL_SECTIONS.filter((s) => s.id !== "vd" || HAS_VD);
 
 interface Toast { id: number; text: string; kind: "info" | "error" }
 

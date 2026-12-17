@@ -3,10 +3,11 @@
   import { app, SECTIONS } from "../lib/state.svelte";
   import { api, errText, type AppInfo, type ProviderInfo, type NotchStatus, type NotchFeature, type ToolInfo, type ClaudeStatus } from "../lib/api";
   import { confirmAsk } from "../lib/dialogs";
+  import { IS_MAC, MOD, SEARCH_KEYS, SEARCH_SHORTCUT, HAS_NOTCH } from "../lib/platform";
   import Icon from "../components/Icon.svelte";
 
   let { active }: { active: boolean } = $props();
-  const TABS = [
+  const ALL_TABS = [
     { id: "appearance", label: "Appearance", icon: "Palette" },
     { id: "sidebar", label: "Sidebar", icon: "PanelLeftOpen" },
     { id: "ai", label: "AI providers", icon: "Bot" },
@@ -17,6 +18,8 @@
     { id: "data", label: "Data and privacy", icon: "Database" },
     { id: "about", label: "About", icon: "Info" },
   ];
+  // The Notch is Linux-only for now.
+  const TABS = ALL_TABS.filter((t) => t.id !== "notch" || HAS_NOTCH);
   let tab = $state("appearance");
   let info = $state<AppInfo | null>(null);
   let providers = $state<ProviderInfo[]>([]);
@@ -202,8 +205,9 @@
             <button class:active={s.density === "comfortable"} onclick={() => { s.density = "comfortable"; save(); }}>Comfortable</button>
             <button class:active={s.density === "compact"} onclick={() => { s.density = "compact"; save(); }}>Compact</button>
           </div>
-          <p class="muted small" style="margin-top: 8px">NEXUS uses your Plasma font and turns animations off when Plasma's animation speed is set to instant.</p>
+          <p class="muted small" style="margin-top: 8px">{#if IS_MAC}NEXUS follows macOS's light or dark appearance and accent colour, and turns animations off with Reduce motion (Accessibility → Display).{:else}NEXUS uses your Plasma font and turns animations off when Plasma's animation speed is set to instant.{/if}</p>
         </section>
+        {#if HAS_NOTCH}
         <section class="card">
           <h2>Notch Mode</h2>
           <p class="muted small" style="margin-bottom: 10px">How NEXUS Notch looks at the top of the screen. It changes right away, also while something is open on it; everything on the Notch works the same in both.</p>
@@ -216,11 +220,12 @@
           {/if}
           <button class="ghost small" style="margin-top: 8px" onclick={() => (tab = "notch")}>More Notch settings <Icon name="ChevronRight" size={14} /></button>
         </section>
+        {/if}
         <button onclick={resetAppearance}><Icon name="RotateCcw" size={16} /> Reset appearance</button>
       {:else if tab === "sidebar"}
         <section class="card">
           <h2>Sections</h2>
-          <p class="muted small">Order and visibility. Ctrl+1…9 follow this order. Settings always stays visible.</p>
+          <p class="muted small">Order and visibility. {MOD}+1…9 follow this order. Settings always stays visible.</p>
           <div class="list">
             {#each s.sidebar.items as it, i (it.id)}
               {@const meta = SECTIONS.find((x) => x.id === it.id)}
@@ -233,7 +238,7 @@
               </div>
             {/each}
           </div>
-          <label class="check" style="margin-top: 10px"><input type="checkbox" bind:checked={s.sidebar.collapsed} onchange={save} /> Show icons only (Ctrl+B)</label>
+          <label class="check" style="margin-top: 10px"><input type="checkbox" bind:checked={s.sidebar.collapsed} onchange={save} /> Show icons only ({MOD}+B)</label>
         </section>
         <button onclick={resetSidebar}><Icon name="RotateCcw" size={16} /> Reset sidebar</button>
       {:else if tab === "ai"}
@@ -331,7 +336,7 @@
         {/each}
       {:else if tab === "search"}
         <section class="card col">
-          <p>Press <kbd>Meta</kbd>+<kbd>Space</kbd> anywhere to open Nexus Search, even when the Dashboard is closed. It finds apps, files, System Settings pages, NEXUS commands and extensions. When nothing matches, it offers to ask AI, search the web, or run what you typed as a command (only after you confirm).</p>
+          <p>Press <kbd>{SEARCH_KEYS[0]}</kbd>+<kbd>{SEARCH_KEYS[1]}</kbd> anywhere to open Nexus Search, even when the Dashboard is closed. It finds apps, files, {IS_MAC ? "" : "System Settings pages, "}NEXUS commands and extensions. When nothing matches, it offers to ask AI, search the web, or run what you typed as a command (only after you confirm).</p>
           <div class="grid2">
             <label class="field"><span>Web search engine</span>
               <select bind:value={s.search.engine} onchange={save}>
@@ -350,8 +355,8 @@
             <button onclick={reindex} disabled={!s.search.files}><Icon name="RefreshCw" size={16} /> Rebuild file index</button>
             <span class="muted small">{indexed || "The index refreshes by itself every 10 minutes."}</span>
           </div>
-          <label class="check"><input type="checkbox" bind:checked={s.search.settings_pages} onchange={save} /> Show System Settings pages</label>
-          <p class="muted small">AI answers use the provider and model from the AI providers tab; you can switch them for one question in the search window. If Meta+Space doesn't open it (for example because another app took the shortcut), go to System Settings → Keyboard → Shortcuts → NEXUS and set “Nexus Search”, or add a command shortcut for <code class="selectable">nexus --search</code>. Keeping NEXUS running in the tray (Startup tab) makes it open instantly.</p>
+          {#if !IS_MAC}<label class="check"><input type="checkbox" bind:checked={s.search.settings_pages} onchange={save} /> Show System Settings pages</label>{/if}
+          <p class="muted small">AI answers use the provider and model from the AI providers tab; you can switch them for one question in the search window. {#if IS_MAC}NEXUS registers Option+Space itself while it's running, so keep it open (closing the window keeps it in the menu bar). If another app already uses Option+Space, that app wins; turn its shortcut off.{:else}If Meta+Space doesn't open it (for example because another app took the shortcut), go to System Settings → Keyboard → Shortcuts → NEXUS and set “Nexus Search”, or add a command shortcut for <code class="selectable">nexus --search</code>. Keeping NEXUS running in the tray (Startup tab) makes it open instantly.{/if}</p>
         </section>
       {:else if tab === "notch"}
         <section class="card col">
@@ -475,19 +480,19 @@
             <label class="field"><span>Items to keep (pinned items don't count)</span><input type="number" min="10" max="5000" bind:value={s.clipboard.max_items} onchange={save} /></label>
             <label class="field"><span>Check every (milliseconds)</span><input type="number" min="250" max="10000" step="250" bind:value={s.clipboard.poll_ms} onchange={save} /></label>
           </div>
-          <p class="muted small">History stays on this computer in the NEXUS database. On Plasma it's read from Klipper, which sees copies even when NEXUS is in the background.</p>
+          <p class="muted small">History stays on this computer in the NEXUS database.{#if !IS_MAC} On Plasma it's read from Klipper, which sees copies even when NEXUS is in the background.{/if}</p>
         </section>
       {:else if tab === "startup"}
         <section class="card col">
           <label class="check"><input type="checkbox" bind:checked={s.startup.autostart} onchange={() => app.save(0)} /> Start NEXUS when I log in</label>
           <label class="check"><input type="checkbox" bind:checked={s.startup.start_hidden} onchange={() => app.save(0)} disabled={!s.startup.autostart} /> …in the tray, without opening the window</label>
           <label class="check"><input type="checkbox" bind:checked={s.startup.close_to_tray} onchange={save} /> Closing the window keeps NEXUS running in the tray (automations and clipboard keep working)</label>
-          <p class="muted small">Meta+Space opens Nexus Search. Keep NEXUS in the tray and it opens instantly.</p>
+          <p class="muted small">{SEARCH_SHORTCUT} opens Nexus Search. Keep NEXUS in the {IS_MAC ? "menu bar" : "tray"} and it opens instantly.</p>
         </section>
       {:else if tab === "data"}
         <section class="card col">
           <h2>Your data</h2>
-          <p class="small">Everything is stored locally{info ? ":" : "."} {#if info}<code class="selectable">{info.data_dir}</code>{/if}. API keys are only in KDE Wallet. NEXUS sends nothing anywhere except chat messages to the AI provider you choose.</p>
+          <p class="small">Everything is stored locally{info ? ":" : "."} {#if info}<code class="selectable">{info.data_dir}</code>{/if}. API keys are only in {IS_MAC ? "the macOS Keychain" : "KDE Wallet"}. NEXUS sends nothing anywhere except chat messages to the AI provider you choose.</p>
           <div class="row wrap">
             <button onclick={exportData}><Icon name="FileDown" size={16} /> Export everything (JSON)</button>
           </div>
@@ -503,17 +508,18 @@
       {:else if tab === "about"}
         <section class="card col">
           <h2>NEXUS {info?.version ?? ""}</h2>
-          <p>A productivity hub for KDE Plasma. Rust + Tauri backend, HTML frontend. MIT licence.</p>
+          <p>A productivity hub for {IS_MAC ? "macOS" : "KDE Plasma"}. Rust + Tauri backend, HTML frontend. MIT licence.</p>
           {#if info}
-            <div class="small muted">Session: {info.session || "unknown"} · Data: <span class="selectable">{info.data_dir}</span></div>
+            <div class="small muted">{#if info.os === "macos"}macOS{:else}Session: {info.session || "unknown"}{/if} · Data: <span class="selectable">{info.data_dir}</span></div>
             <div class="small muted">Wallet: {info.wallet.Err ? info.wallet.Err : "available"}</div>
           {/if}
           <h3 style="margin-top: 10px">Keyboard shortcuts</h3>
           <div class="keys small">
-            <span>Ctrl+1 … Ctrl+9</span><span>Open a section</span>
-            <span>Ctrl+K</span><span>Command palette</span>
-            <span>Ctrl+B</span><span>Collapse sidebar</span>
-            <span>Ctrl+,</span><span>Settings</span>
+            <span>{SEARCH_SHORTCUT}</span><span>Nexus Search (anywhere)</span>
+            <span>{MOD}+1 … {MOD}+9</span><span>Open a section</span>
+            <span>{MOD}+K</span><span>Command palette</span>
+            <span>{MOD}+B</span><span>Collapse sidebar</span>
+            <span>{MOD}+,</span><span>Settings</span>
             <span>Enter / Shift+Enter</span><span>Send / new line in chat</span>
           </div>
         </section>

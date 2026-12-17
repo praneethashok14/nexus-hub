@@ -178,7 +178,7 @@ export interface ShelfItem {
 }
 export interface Rect { x: number; y: number; w: number; h: number }
 export interface SystemTheme { dark: boolean | null; accent: string | null; font: string | null; reduce_motion: boolean }
-export interface AppInfo { version: string; data_dir: string; extensions_dir: string; wallet: { Ok?: null; Err?: string }; session: string }
+export interface AppInfo { version: string; data_dir: string; extensions_dir: string; wallet: { Ok?: null; Err?: string }; session: string; os: string }
 export interface ProviderInfo { id: string; name: string; needs_key: boolean; key_optional: boolean; default_endpoint: string; key_url: string }
 export interface Conversation { id: string; title: string; provider: string; model: string; system_prompt: string; created_at: number; updated_at: number; tools: string[] | null }
 /** `tools`: JSON list of ToolActivity for a reply that used tools, else "". */
