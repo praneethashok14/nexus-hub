@@ -269,3 +269,14 @@ cd ../aur_create/nexus-hub
 cp ../../nexus-hub-git/aur/PKGBUILD ../../nexus-hub-git/aur/.SRCINFO .
 git add PKGBUILD .SRCINFO && git commit -m "Update to 1.5.1" && git push
 ```
+
+## Releasing 1.5.2 (Virtual Desktop shows the certificate warning)
+
+```bash
+cd ~/Documents/"pranee kutti"/nexus-hub-git
+git push origin main
+git tag -a v1.5.2 -m "NEXUS 1.5.2" && git push origin v1.5.2
+cd ../aur_create/nexus-hub
+cp ../../nexus-hub-git/aur/PKGBUILD ../../nexus-hub-git/aur/.SRCINFO .
+git add PKGBUILD .SRCINFO && git commit -m "Update to 1.5.2" && git push
+```

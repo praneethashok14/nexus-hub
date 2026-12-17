@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.5.2 (2026-12-17)
+
+- Fix: when a device's browser didn't accept the computer's certificate, the saved Virtual
+  Desktop page showed "Can't reach the computer" instead of the browser's warning. There was
+  no way to accept it, and the NEXUS profile that fixes it couldn't be opened either. Page
+  loads now go straight to the browser, so its warning appears. A device that is stuck
+  already: delete the computer's address in Safari's Website Data once, or open the page
+  with the computer's `-nexus.local` address.
+
 ## 1.5.1 (2026-12-17)
 
 - Fix: after NEXUS restarted, or the computer slept or changed networks, a Virtual Desktop
