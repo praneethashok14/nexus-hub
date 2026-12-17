@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 2.0.0 (2026-12-17)
+
+NEXUS 2 runs on macOS too, and Virtual Desktop devices can now control the computer.
 
 **macOS port (preview).** NEXUS builds as NEXUS.app / a .dmg for macOS 11 and later.
 
@@ -17,9 +19,7 @@
   and are hidden on a Mac.
 - CI builds the .dmg on a Mac on every push. Nothing changes on Linux.
 
-## 1.7.0 (2026-12-17)
-
-**Use the computer from your iPad.** A Virtual Desktop device can now control the computer
+**Use the computer from your iPad** (Linux). A Virtual Desktop device can now control the computer
 while it shows a screen or is an extra display: touch, Apple Pencil, mouse or trackpad, and
 a hardware or on-screen keyboard.
 
