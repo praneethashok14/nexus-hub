@@ -9,6 +9,8 @@ export const MOD = IS_MAC ? "⌘" : "Ctrl";
 export const SEARCH_KEYS: [string, string] = IS_MAC ? ["Option", "Space"] : ["Meta", "Space"];
 export const SEARCH_SHORTCUT = SEARCH_KEYS.join("+");
 
-/** Linux-only parts: the Notch (layer-shell) and Virtual Desktop (ScreenCast portal + libei). */
-export const HAS_NOTCH = !IS_MAC;
+/** Linux-only: Virtual Desktop (ScreenCast portal + libei). */
 export const HAS_VD = !IS_MAC;
+
+/** Notch parts that read Linux desktop services (MPRIS players, freedesktop notifications). */
+export const NOTCH_UNAVAILABLE: readonly string[] = IS_MAC ? ["media", "notifications"] : [];

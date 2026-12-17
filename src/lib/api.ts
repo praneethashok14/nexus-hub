@@ -163,7 +163,7 @@ export interface NotchStatus {
   power: Power | null;
   clock: { locale: string; force_24h: boolean | null };
   shelf_count: number;
-  window: { mode: string; wayland: boolean; layer_shell: boolean };
+  window: { mode: string; wayland: boolean; layer_shell: boolean; hw_notch: { w: number; h: number } | null };
 }
 export interface NetStatus { connected: boolean; kind: string; iface: string; name: string }
 export interface MediaState {

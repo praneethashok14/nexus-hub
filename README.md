@@ -28,8 +28,10 @@ cd aur && makepkg -si
 NEXUS also builds for macOS 11 or later. There, Nexus Search opens with **Option+Space**
 (Cmd+Space stays Spotlight's), apps come from the Applications folders, API keys go in the
 login Keychain, and "Start at login" adds a LaunchAgent. Shortcut hints show ⌘ instead of
-Ctrl. The NEXUS Notch, Virtual Desktop and NEXUS Drop's OpenDrop-based AirDrop are Linux-only
-for now and hidden on a Mac (Drop still sends and receives with LocalSend).
+Ctrl. The NEXUS Notch sits above the menu bar and, on a MacBook with a camera notch, wraps
+around it (Notch Mode); Now playing and Notifications aren't on the Mac Notch yet. Virtual
+Desktop and NEXUS Drop's OpenDrop-based AirDrop are Linux-only (Drop still sends and receives
+with LocalSend).
 
 ```sh
 npm ci

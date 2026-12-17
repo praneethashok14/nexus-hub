@@ -1,6 +1,7 @@
 // State for NEXUS Notch: what it shows, the event queue, and live data.
 import { api, errText, type ClaudeAction, type ClaudeRequest, type MediaState, type NotchStatus, type NotificationItem, type ShelfItem, type NotchFeature } from "../lib/api";
 import { app } from "../lib/state.svelte";
+import { NOTCH_UNAVAILABLE } from "../lib/platform";
 
 export type Tab = "media" | "shelf" | "notifications" | "clipboard" | "ai" | "system" | "shortcuts";
 export const TABS: { id: Tab; feature: NotchFeature; label: string; icon: string }[] = [
@@ -90,7 +91,7 @@ class NotchStore {
   }
 
   get tabs() {
-    return TABS.filter((t) => this.n.features[t.feature]);
+    return TABS.filter((t) => this.n.features[t.feature] && !NOTCH_UNAVAILABLE.includes(t.feature));
   }
 
   get held(): boolean {

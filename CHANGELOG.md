@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+**NEXUS Notch on macOS.** The Notch now runs on a Mac too.
+
+- It sits above the menu bar on every Space (and over full-screen apps if you allow it).
+  Clicks anywhere but the Notch go through to the menu bar and windows underneath.
+- On a MacBook with a camera notch, Notch Mode wraps around the real notch: solid black,
+  the clock on the left of the camera and the status on the right, opening downwards.
+  On other screens it works like on Linux (Island or Notch, below the menu bar or on it).
+- Battery from macOS, Reveal in Finder on the Shelf, and Claude Code's cards work as on
+  Linux. Now playing and Notifications aren't on the Mac Notch yet, and Shelf items can't
+  be dragged out of it on a Mac.
+
 ## 2.0.0 (2026-12-17)
 
 NEXUS 2 runs on macOS too, and Virtual Desktop devices can now control the computer.

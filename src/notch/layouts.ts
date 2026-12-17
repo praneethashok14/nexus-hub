@@ -36,6 +36,8 @@ export interface Layout {
   radius(mode: Mode, h: number): string;
   /** Concave "shoulders" joining the surface to the top edge (0: none). */
   shoulder: number;
+  /** Width of a camera notch in the middle of the collapsed surface (macOS), else 0. */
+  camera: number;
   /** The part of the canvas that takes pointer input and drops. */
   inputRect(mode: Mode, w: number, h: number): Rect;
 }
@@ -52,6 +54,7 @@ function island(n: NotchSettings, sz: SizeSpec): Layout {
     idle: { h: sz.h, minW: 150, pad: sz.pad },
     radius: (mode, h) => `${mode === "idle" ? h / 2 : mode === "event" ? Math.min(h / 2, 26) : 30}px`,
     shoulder: 0,
+    camera: 0,
     inputRect(mode, w, h) {
       const pad = mode === "idle" ? 8 : 3; // a little extra around the idle pill so drags find it
       return { x: Math.max(0, xFor(align, w) - pad), y: 0, w: w + pad * 2, h: h + pad };
@@ -61,10 +64,18 @@ function island(n: NotchSettings, sz: SizeSpec): Layout {
 
 /** Default collapsed notch for each size: wide enough for the clock on one side and the status on the other. */
 const NOTCH_W = { compact: 250, regular: 290, large: 340 } as const;
+/** Around a real camera notch (macOS): room on each side for the clock and the status. */
+const WING = { compact: 92, regular: 108, large: 128 } as const;
 
-function notch(n: NotchSettings, sz: SizeSpec): Layout {
-  const ih = n.notch_height || sz.h;
-  const iw = Math.min(n.notch_width || NOTCH_W[n.size] || NOTCH_W.regular, CANVAS_W - 40);
+/** A screen's camera notch, in logical px (from the backend's window info). */
+export interface HwNotch { w: number; h: number }
+
+function notch(n: NotchSettings, sz: SizeSpec, hw: HwNotch | null): Layout {
+  const camera = hw ? Math.round(hw.w) : 0;
+  const ih = hw ? Math.round(hw.h) : n.notch_height || sz.h;
+  const iw = hw
+    ? Math.min(camera + 2 * (WING[n.size] ?? WING.regular), CANVAS_W - 40)
+    : Math.min(n.notch_width || NOTCH_W[n.size] || NOTCH_W.regular, CANVAS_W - 40);
   const shoulder = 9;
   return {
     style: "notch",
@@ -76,6 +87,7 @@ function notch(n: NotchSettings, sz: SizeSpec): Layout {
       return `0 0 ${r}px ${r}px`;
     },
     shoulder,
+    camera,
     inputRect(mode, w, h) {
       const pad = mode === "idle" ? 8 : 3;
       const side = pad + shoulder;
@@ -84,7 +96,7 @@ function notch(n: NotchSettings, sz: SizeSpec): Layout {
   };
 }
 
-export function layoutFor(n: NotchSettings): Layout {
+export function layoutFor(n: NotchSettings, hw: HwNotch | null = null): Layout {
   const sz = SIZES[n.size] ?? SIZES.regular;
-  return n.style === "notch" ? notch(n, sz) : island(n, sz);
+  return n.style === "notch" ? notch(n, sz, hw) : island(n, sz);
 }

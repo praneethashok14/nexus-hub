@@ -64,6 +64,10 @@ libloading = "0.9"
 # shortcut from Plasma's kglobalaccel instead (data/*.desktop).
 [target.'cfg(target_os = "macos")'.dependencies]
 tauri-plugin-global-shortcut = "2"
+# NEXUS Notch on macOS: window level, Spaces, and the camera notch's size (NSScreen).
+objc2 = "0.6"
+objc2-foundation = "0.3"
+objc2-app-kit = "0.3"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["net", "io-util"] }

@@ -37,12 +37,14 @@
 
   const n = $derived(app.settings?.notch);
   const sz = $derived(SIZES[n?.size ?? "regular"]);
-  const layout = $derived(n ? layoutFor(n) : null);
+  const layout = $derived(n ? layoutFor(n, notch.status?.window.hw_notch ?? null) : null);
   const attached = $derived(layout?.style === "notch");
+  /** Wrapped around a real camera notch (macOS): solid black so it reads as one piece. */
+  const cam = $derived(attached && !!layout?.camera);
   const motion = $derived(app.system.reduce_motion ? (n?.animations === "off" ? "off" : "reduced") : (n?.animations ?? "smooth"));
   const dur = $derived(motion === "off" ? 0 : Math.round((motion === "smooth" ? 520 : 220) * (n?.animation_speed ?? 1)));
   // The Notch style is dark glass like a real notch unless Light is picked on purpose.
-  const dark = $derived(attached ? n?.theme !== "light" : n?.theme === "nexus" ? app.dark : n?.theme !== "light");
+  const dark = $derived(cam || (attached ? n?.theme !== "light" : n?.theme === "nexus" ? app.dark : n?.theme !== "light"));
   const fmt = $derived(n ? clockFormatter(n, notch.status?.clock) : null);
   const time = $derived(fmt ? fmt.format(now) : "");
   const date = $derived(
@@ -61,7 +63,7 @@
     r.classList.toggle("n-light", !dark);
     // A notch reads as part of the screen, so it stays a little more solid.
     const a = Math.max(attached ? 0.74 : 0.55, 0.98 - n.translucency * 0.0042);
-    r.style.setProperty("--n-bg", dark ? `rgba(14,14,17,${a})` : `rgba(250,250,252,${Math.min(0.97, a + 0.08)})`);
+    r.style.setProperty("--n-bg", cam ? "#000" : dark ? `rgba(14,14,17,${a})` : `rgba(250,250,252,${Math.min(0.97, a + 0.08)})`);
     r.style.setProperty("--n-accent", app.accent);
     r.style.setProperty("--n-dur", `${dur}ms`);
     r.style.setProperty("--n-dur-s", `${Math.round(dur * 0.6)}ms`);
@@ -267,6 +269,8 @@
       listen<NotificationItem>("notification", (e) => notch.onNotification(e.payload)),
       listen<ClaudeRequest[]>("claude-changed", (e) => notch.setClaude(e.payload)),
       listen("shelf-changed", () => notch.refreshShelf()),
+      // macOS: the window only takes the mouse over the pill, so hover comes from the backend.
+      listen<boolean>("notch-pointer", (e) => (e.payload ? enter() : leave())),
       listen<{ id: string; ok: boolean }>("shelf-drag-end", (e) => notch.finishDragOut(e.payload.id, e.payload.ok)),
       getCurrentWebview().onDragDropEvent((ev) => {
         const p = ev.payload;
@@ -312,7 +316,7 @@
 <svelte:window onkeydown={onKey} ondragenter={onDragEnterDom} ondragover={onDragOverDom} ondragleave={onDragLeaveDom} ondrop={onDropDom} />
 
 {#if ready && n && layout}
-  <div class="stage" class:left={layout.align === "left"} class:right={layout.align === "right"} class:attached>
+  <div class="stage" class:left={layout.align === "left"} class:right={layout.align === "right"} class:attached class:cam>
     <div class="shell" class:lift={mode !== "expanded" && mode !== "claude" && mode !== "drop"} style={`--n-shoulder:${layout.shoulder}px`}>
     {#if layout.shoulder}<span class="shoulder l" aria-hidden="true"></span><span class="shoulder r" aria-hidden="true"></span>{/if}
     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
@@ -324,14 +328,17 @@
       {#key mode === "claude" ? "claude" : mode === "expanded" ? "expanded" : mode === "event" ? `event-${notch.event?.id}` : mode}
         <div class="layer" use:measure in:tin out:tout>
           {#if mode === "idle"}
-            <button class="idle" style={`height:${layout.idle.h}px;min-width:${layout.idle.minW}px;padding:0 ${layout.idle.pad}px`} aria-label={`${time}${power ? `, battery ${Math.round(power.percent)}%${power.charging ? ", charging" : ""}` : ""}${notch.claude.length ? `. Claude is waiting for you (${notch.claude.length})` : ""}. Open NEXUS Notch`}
+            <button class="idle" class:cam style={`height:${layout.idle.h}px;min-width:${layout.idle.minW}px;padding:0 ${layout.idle.pad}px;--cam:${layout.camera}px`} aria-label={`${time}${power ? `, battery ${Math.round(power.percent)}%${power.charging ? ", charging" : ""}` : ""}${notch.claude.length ? `. Claude is waiting for you (${notch.claude.length})` : ""}. Open NEXUS Notch`}
               onclick={pillClick}>
+              <span class="wing l">
               <span class="time">{#key time}<span in:fade={{ duration: dur * 0.5 }}>{time}</span>{/key}</span>
               {#if date}<span class="date">{date}</span>{/if}
               {#if notch.playing && n.features.media}
                 <span class="live"><Art src={notch.art} size={sz.h - 14} radius={5} playing /><Bars playing /></span>
               {/if}
-              <span class="grow"></span>
+              </span>
+              <span class="gap"></span>
+              <span class="wing r">
               {#if notch.claude.length}
                 <span class="waiting" class:question={notch.claude[0].kind === "question"}>
                   <Icon name={notch.claude[0].kind === "question" ? "MessageCircleQuestion" : "ShieldAlert"} size={13} />{#if notch.claude.length > 1}{notch.claude.length}{/if}
@@ -347,6 +354,7 @@
                   {#if n.show_battery_percent}<span class="pct">{Math.round(power.percent)}%</span>{/if}
                 </span>
               {/if}
+              </span>
             </button>
           {:else if mode === "event" && notch.event?.kind === "notification" && notch.event.notification}
             {@const nt = notch.event.notification}
@@ -500,6 +508,14 @@
   /* idle */
   .idle { display: flex; align-items: center; gap: 8px; min-width: 150px; background: none; border: 0; color: inherit; cursor: pointer; font: inherit; white-space: nowrap; }
   .idle:focus-visible { outline: none; }
+  /* The idle row's two halves; only a camera notch (macOS) lays them out on their own. */
+  .idle .wing { display: contents; }
+  .idle .gap { flex: 1; }
+  .idle.cam { display: grid; grid-template-columns: 1fr var(--cam) 1fr; gap: 0; }
+  .idle.cam .wing { display: flex; align-items: center; gap: 8px; min-width: 0; overflow: hidden; }
+  .idle.cam .wing.r { justify-content: flex-end; }
+  .stage.cam .pill { border-color: transparent; box-shadow: none; background-image: none; }
+  .stage.cam .shell.lift:hover { transform: none; }
   .time { font-weight: 600; font-variant-numeric: tabular-nums; letter-spacing: 0.01em; display: inline-grid; }
   .time > :global(span) { grid-area: 1 / 1; }
   .date { color: var(--n-muted); font-size: 0.92em; }

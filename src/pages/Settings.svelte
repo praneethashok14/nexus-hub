@@ -3,7 +3,7 @@
   import { app, SECTIONS } from "../lib/state.svelte";
   import { api, errText, type AppInfo, type ProviderInfo, type NotchStatus, type NotchFeature, type ToolInfo, type ClaudeStatus } from "../lib/api";
   import { confirmAsk } from "../lib/dialogs";
-  import { IS_MAC, MOD, SEARCH_KEYS, SEARCH_SHORTCUT, HAS_NOTCH } from "../lib/platform";
+  import { IS_MAC, MOD, SEARCH_KEYS, SEARCH_SHORTCUT, NOTCH_UNAVAILABLE } from "../lib/platform";
   import Icon from "../components/Icon.svelte";
 
   let { active }: { active: boolean } = $props();
@@ -18,8 +18,7 @@
     { id: "data", label: "Data and privacy", icon: "Database" },
     { id: "about", label: "About", icon: "Info" },
   ];
-  // The Notch is Linux-only for now.
-  const TABS = ALL_TABS.filter((t) => t.id !== "notch" || HAS_NOTCH);
+  const TABS = ALL_TABS;
   let tab = $state("appearance");
   let info = $state<AppInfo | null>(null);
   let providers = $state<ProviderInfo[]>([]);
@@ -33,7 +32,7 @@
   let monitors = $state<string[]>([]);
   let notchInfo = $state<NotchStatus | null>(null);
   let claude = $state<ClaudeStatus | null>(null);
-  const NOTCH_FEATURES: { id: NotchFeature; label: string; hint: string }[] = [
+  const ALL_NOTCH_FEATURES: { id: NotchFeature; label: string; hint: string }[] = [
     { id: "media", label: "Now playing", hint: "Track, artwork and controls for any MPRIS player" },
     { id: "notifications", label: "Notifications", hint: "Pop up incoming KDE notifications" },
     { id: "shelf", label: "Shelf", hint: "Drag files and text onto the Notch, drag them out later" },
@@ -42,6 +41,8 @@
     { id: "system", label: "System", hint: "Battery, CPU, memory and network" },
     { id: "shortcuts", label: "NEXUS shortcuts", hint: "Search, Dashboard, sections and favourite actions" },
   ];
+  // Now playing and Notifications read Linux desktop services; not on a Mac.
+  const NOTCH_FEATURES = ALL_NOTCH_FEATURES.filter((f) => !NOTCH_UNAVAILABLE.includes(f.id));
   $effect(() => {
     if (active && tab === "notch") {
       api.notchMonitors().then((m) => (monitors = m)).catch(() => {});
@@ -207,7 +208,6 @@
           </div>
           <p class="muted small" style="margin-top: 8px">{#if IS_MAC}NEXUS follows macOS's light or dark appearance and accent colour, and turns animations off with Reduce motion (Accessibility → Display).{:else}NEXUS uses your Plasma font and turns animations off when Plasma's animation speed is set to instant.{/if}</p>
         </section>
-        {#if HAS_NOTCH}
         <section class="card">
           <h2>Notch Mode</h2>
           <p class="muted small" style="margin-bottom: 10px">How NEXUS Notch looks at the top of the screen. It changes right away, also while something is open on it; everything on the Notch works the same in both.</p>
@@ -220,7 +220,6 @@
           {/if}
           <button class="ghost small" style="margin-top: 8px" onclick={() => (tab = "notch")}>More Notch settings <Icon name="ChevronRight" size={14} /></button>
         </section>
-        {/if}
         <button onclick={resetAppearance}><Icon name="RotateCcw" size={16} /> Reset appearance</button>
       {:else if tab === "sidebar"}
         <section class="card">
@@ -363,7 +362,7 @@
           <label class="check"><input type="checkbox" bind:checked={s.notch.enabled} onchange={() => app.save(0)} /> <b>Show NEXUS Notch</b> at the top of the screen</label>
           <p class="muted small">A Dynamic Island-style bar that always shows the time and battery and opens into music, notifications, the Shelf, clipboard, AI and system info. It works while the Dashboard is closed; with it on, closing the Dashboard keeps NEXUS running. The tray menu can show or hide it too.</p>
           {#if notchInfo && s.notch.enabled}
-            <p class="small muted">Window: {notchInfo.window.mode === "layer-shell" ? "Wayland layer-shell (native)" : notchInfo.window.mode === "x11" ? "X11 dock window" : notchInfo.window.mode === "fallback" ? "regular window (gtk-layer-shell isn't installed or KWin doesn't offer layer-shell)" : "starting…"}</p>
+            <p class="small muted">Window: {notchInfo.window.mode === "layer-shell" ? "Wayland layer-shell (native)" : notchInfo.window.mode === "x11" ? "X11 dock window" : notchInfo.window.mode === "fallback" ? "regular window (gtk-layer-shell isn't installed or KWin doesn't offer layer-shell)" : notchInfo.window.mode === "macos" ? (notchInfo.window.hw_notch ? "above the menu bar, around the camera notch" : "above the menu bar") : "starting…"}</p>
           {/if}
           {#if !s.startup.autostart}
             <label class="check"><input type="checkbox" checked={false} onchange={() => { s.startup.autostart = true; s.startup.start_hidden = true; app.save(0); }} /> Start NEXUS at login (in the tray) so the Notch is always there</label>
@@ -376,7 +375,7 @@
           </section>
           <section class="card col">
             <h2>Position</h2>
-            {#if s.notch.style === "notch"}<p class="muted small">Notch mode is always centred and touches the top edge (or a panel at the top, if it stays below panels). Where and the gap apply to Island mode.</p>{/if}
+            {#if s.notch.style === "notch"}<p class="muted small">{#if IS_MAC}Notch mode is always centred. On a screen with a camera notch it wraps around it; elsewhere it touches the top edge (or the menu bar, if it stays below it).{:else}Notch mode is always centred and touches the top edge (or a panel at the top, if it stays below panels).{/if} Where and the gap apply to Island mode.</p>{/if}
             <div class="grid2">
               <label class="field"><span>Where</span>
                 <select bind:value={s.notch.position} onchange={() => app.save(0)} disabled={s.notch.style === "notch"}>
@@ -392,7 +391,7 @@
               </label>
               <label class="field"><span>Gap from the top edge: {s.notch.margin_top}px</span><input type="range" min="0" max="40" bind:value={s.notch.margin_top} onchange={() => app.save(0)} disabled={s.notch.style === "notch"} /></label>
             </div>
-            <label class="check"><input type="checkbox" bind:checked={s.notch.respect_panels} onchange={() => app.save(0)} /> Stay below a panel at the top of the screen (off: sit on top of it)</label>
+            <label class="check"><input type="checkbox" bind:checked={s.notch.respect_panels} onchange={() => app.save(0)} /> {IS_MAC ? "Stay below the menu bar (off: sit on top of it)" : "Stay below a panel at the top of the screen (off: sit on top of it)"}</label>
             <label class="check"><input type="checkbox" bind:checked={s.notch.over_fullscreen} onchange={() => app.save(0)} /> Show above full-screen apps and games</label>
           </section>
           <section class="card col">
@@ -430,15 +429,17 @@
               <label class="field"><span>Animation speed: {s.notch.animation_speed <= 0.8 ? "fast" : s.notch.animation_speed >= 1.3 ? "slow" : "normal"}</span><input type="range" min="0.5" max="2" step="0.1" bind:value={s.notch.animation_speed} onchange={save} disabled={s.notch.animations === "off"} /></label>
               <label class="field"><span>Show a notification for (seconds)</span><input type="number" min="2" max="60" bind:value={s.notch.notification_secs} onchange={save} /></label>
             </div>
+            {#if !IS_MAC}
             <label class="check"><input type="checkbox" bind:checked={s.notch.media_events} onchange={save} /> Pop up briefly when a new song starts</label>
             <label class="check"><input type="checkbox" bind:checked={s.notch.critical_only_when_dnd} onchange={save} /> In Do Not Disturb, only pop up for critical notifications</label>
-            <p class="muted small">Plasma's “Animation speed: instant” turns the Notch's animations to reduced as well.</p>
+            {/if}
+            <p class="muted small">{IS_MAC ? "Reduce motion (Accessibility → Display)" : "Plasma's “Animation speed: instant”"} turns the Notch's animations to reduced as well.</p>
           </section>
           <section class="card col">
             <h2>Appearance</h2>
             <div class="grid2">
               <label class="field"><span>Theme</span>
-                <select bind:value={s.notch.theme} onchange={save}><option value="dark">Dark (classic island)</option><option value="light">Light</option><option value="nexus">Follow NEXUS / Plasma</option></select>
+                <select bind:value={s.notch.theme} onchange={save}><option value="dark">Dark (classic island)</option><option value="light">Light</option><option value="nexus">Follow NEXUS / {IS_MAC ? "macOS" : "Plasma"}</option></select>
               </label>
               <label class="field"><span>Size</span>
                 <select bind:value={s.notch.size} onchange={save}><option value="compact">Compact</option><option value="regular">Regular</option><option value="large">Large</option></select>
@@ -451,7 +452,7 @@
             <h2>Clock and battery</h2>
             <div class="grid2">
               <label class="field"><span>Clock</span>
-                <select bind:value={s.notch.clock_format} onchange={save}><option value="system">Like the system (Plasma clock / region)</option><option value="24h">24-hour</option><option value="12h">12-hour</option></select>
+                <select bind:value={s.notch.clock_format} onchange={save}><option value="system">Like the system ({IS_MAC ? "region" : "Plasma clock / region"})</option><option value="24h">24-hour</option><option value="12h">12-hour</option></select>
               </label>
             </div>
             <label class="check"><input type="checkbox" bind:checked={s.notch.show_seconds} onchange={save} /> Show seconds</label>

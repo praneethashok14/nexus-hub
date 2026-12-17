@@ -28,19 +28,28 @@ use std::sync::Mutex;
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
 
 pub const LABEL: &str = "notch";
-/// The Notch needs click-through input regions and layer-shell / X11 dock windows, which
-/// only the Linux backend has. Elsewhere (macOS) it stays off whatever the setting says.
-pub const SUPPORTED: bool = cfg!(target_os = "linux");
+/// Linux (layer-shell / X11 dock window) and macOS (a window above the menu bar, see
+/// `mac`). Elsewhere it stays off whatever the setting says.
+pub const SUPPORTED: bool = cfg!(any(target_os = "linux", target_os = "macos"));
 /// Logical size of the transparent canvas the pill lives in.
 pub const CANVAS_W: f64 = 760.0;
 pub const CANVAS_H: f64 = 520.0;
 
 #[derive(Serialize, Clone, Debug, Default)]
 pub struct WindowInfo {
-    /// "layer-shell" | "x11" | "fallback"
+    /// "layer-shell" | "x11" | "fallback" | "macos"
     pub mode: String,
     pub wayland: bool,
     pub layer_shell: bool,
+    /// macOS: the camera notch of the screen the Notch is on (logical px), if it has one.
+    /// The Notch style then wraps around it.
+    pub hw_notch: Option<HwNotch>,
+}
+
+#[derive(Serialize, Clone, Copy, Debug, PartialEq)]
+pub struct HwNotch {
+    pub w: f64,
+    pub h: f64,
 }
 
 static INFO: Mutex<Option<WindowInfo>> = Mutex::new(None);
@@ -192,7 +201,7 @@ fn place(win: &tauri::WebviewWindow, s: &NotchSettings, first: bool) {
             };
             (l.set_monitor)(ptr, mp);
         }
-        *INFO.lock().unwrap() = Some(WindowInfo { mode: "layer-shell".into(), wayland, layer_shell: true });
+        *INFO.lock().unwrap() = Some(WindowInfo { mode: "layer-shell".into(), wayland, layer_shell: true, hw_notch: None });
     } else {
         // X11 (or no layer-shell): a normal frameless window placed at the top.
         let _ = win.set_always_on_top(true);
@@ -212,16 +221,134 @@ fn place(win: &tauri::WebviewWindow, s: &NotchSettings, first: bool) {
             let top = if s.respect_panels { m.workarea().y() } else { g.y() };
             gw.move_(x, top + s.top_gap());
         }
-        *INFO.lock().unwrap() = Some(WindowInfo { mode: if wayland { "fallback".into() } else { "x11".into() }, wayland, layer_shell: false });
+        *INFO.lock().unwrap() = Some(WindowInfo { mode: if wayland { "fallback".into() } else { "x11".into() }, wayland, layer_shell: false, hw_notch: None });
     }
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
+use mac::{monitor_names, place};
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn place(_win: &tauri::WebviewWindow, _s: &NotchSettings, _first: bool) {}
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 pub fn monitor_names() -> Vec<String> {
     vec![]
+}
+
+/// macOS: a borderless window above the menu bar on every Space. On a screen with a
+/// camera notch the Notch style wraps around it. Clicks outside the pill go through
+/// to the menu bar and windows underneath: macOS has no input regions, so a small
+/// watcher turns mouse events on only while the pointer is over the pill (`track_pointer`).
+#[cfg(target_os = "macos")]
+mod mac {
+    use super::{HwNotch, NotchSettings, WindowInfo, CANVAS_H, CANVAS_W, INFO};
+    use objc2::rc::Retained;
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::{NSMainMenuWindowLevel, NSScreen, NSWindow, NSWindowCollectionBehavior};
+    use objc2_foundation::NSPoint;
+
+    fn notch_of(scr: &NSScreen) -> Option<HwNotch> {
+        let top = scr.safeAreaInsets().top;
+        if top <= 0.0 {
+            return None;
+        }
+        let (l, r) = (scr.auxiliaryTopLeftArea(), scr.auxiliaryTopRightArea());
+        let w = scr.frame().size.width - l.size.width - r.size.width;
+        (w > 0.0).then_some(HwNotch { w, h: top })
+    }
+
+    fn screens(mtm: MainThreadMarker) -> Vec<Retained<NSScreen>> {
+        NSScreen::screens(mtm).iter().collect()
+    }
+
+    /// Screen names as macOS shows them ("Built-in Retina Display", "LG UltraFine").
+    pub fn monitor_names() -> Vec<String> {
+        let Some(mtm) = MainThreadMarker::new() else { return vec![] };
+        screens(mtm).iter().map(|s| s.localizedName().to_string()).collect()
+    }
+
+    /// The chosen screen, else the one with a camera notch, else the menu bar's screen.
+    fn pick(mtm: MainThreadMarker, name: &str) -> Option<Retained<NSScreen>> {
+        let all = screens(mtm);
+        let named = (!name.is_empty()).then(|| all.iter().find(|s| s.localizedName().to_string() == name).cloned()).flatten();
+        named.or_else(|| all.iter().find(|s| notch_of(s).is_some()).cloned()).or_else(|| all.first().cloned())
+    }
+
+    /// Main thread only.
+    pub fn place(win: &tauri::WebviewWindow, s: &NotchSettings, _first: bool) {
+        let Some(mtm) = MainThreadMarker::new() else { return };
+        let Some(scr) = pick(mtm, &s.monitor) else { return };
+        let Ok(ptr) = win.ns_window() else { return };
+        // SAFETY: Tauri hands out its live NSWindow; we're on the main thread.
+        let ns: &NSWindow = unsafe { &*(ptr as *const NSWindow) };
+        let frame = scr.frame();
+        let visible = scr.visibleFrame();
+        let hw = notch_of(&scr);
+        // Height of the menu bar on that screen (0 if it hides itself).
+        let menu_h = (frame.origin.y + frame.size.height) - (visible.origin.y + visible.size.height);
+        let x = match s.placement() {
+            "left" => frame.origin.x,
+            "right" => frame.origin.x + frame.size.width - CANVAS_W,
+            _ => frame.origin.x + (frame.size.width - CANVAS_W) / 2.0,
+        };
+        // Down from the top of the screen: the Notch style sits on the camera notch (in the
+        // menu bar); otherwise below the menu bar unless "stay below a panel" is off.
+        let down = if s.attached() && hw.is_some() {
+            0.0
+        } else {
+            (if s.respect_panels { menu_h } else { 0.0 }) + s.top_gap() as f64
+        };
+        // Cocoa's origin is the bottom-left corner of the window.
+        ns.setFrameOrigin(NSPoint::new(x, frame.origin.y + frame.size.height - down - CANVAS_H));
+        // Above the menu bar (and its status items); menus that open still cover it.
+        ns.setLevel(NSMainMenuWindowLevel + 2);
+        let mut b = NSWindowCollectionBehavior::CanJoinAllSpaces | NSWindowCollectionBehavior::Stationary | NSWindowCollectionBehavior::IgnoresCycle;
+        if s.over_fullscreen {
+            b |= NSWindowCollectionBehavior::FullScreenAuxiliary;
+        }
+        ns.setCollectionBehavior(b);
+        ns.setHasShadow(false);
+        *INFO.lock().unwrap() = Some(WindowInfo { mode: "macos".into(), wayland: false, layer_shell: false, hw_notch: hw });
+    }
+}
+
+/// macOS stand-in for an input region: the rectangles that take the pointer, and whether
+/// the window takes mouse events right now.
+#[cfg(target_os = "macos")]
+static INPUT_RECTS: Mutex<Vec<Rect>> = Mutex::new(Vec::new());
+
+/// macOS: every 40 ms, let the window take the mouse only while the pointer is over the
+/// pill, and tell the page when it enters or leaves (hover works without the window being
+/// focused). Runs once for the life of the app; idles while the Notch is closed.
+#[cfg(target_os = "macos")]
+fn track_pointer(app: &AppHandle) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use tauri::Emitter;
+    static STARTED: AtomicBool = AtomicBool::new(false);
+    if STARTED.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let mut inside: Option<bool> = None;
+        loop {
+            let Some(w) = app.get_webview_window(LABEL) else {
+                inside = None;
+                std::thread::sleep(std::time::Duration::from_millis(500));
+                continue;
+            };
+            std::thread::sleep(std::time::Duration::from_millis(40));
+            let (Ok(cur), Ok(pos), Ok(scale)) = (w.cursor_position(), w.outer_position(), w.scale_factor()) else { continue };
+            let (lx, ly) = ((cur.x - pos.x as f64) / scale, (cur.y - pos.y as f64) / scale);
+            let now = INPUT_RECTS.lock().unwrap().iter().any(|r| lx >= r.x && lx < r.x + r.w && ly >= r.y && ly < r.y + r.h);
+            if inside != Some(now) {
+                inside = Some(now);
+                let _ = w.set_ignore_cursor_events(!now);
+                let _ = app.emit_to(LABEL, "notch-pointer", now);
+            }
+        }
+    });
 }
 
 /// Create the Notch window if it's enabled and doesn't exist; close it if it's
@@ -252,10 +379,18 @@ pub fn sync(app: &AppHandle, s: &Settings) {
                     .always_on_top(true)
                     .skip_taskbar(true)
                     .focused(false)
-                    .visible(false)
-                    .build();
+                    .visible(false);
+                // macOS: on every Space, and a click on the pill works without focusing it first.
+                #[cfg(target_os = "macos")]
+                let built = built.visible_on_all_workspaces(true).accept_first_mouse(true);
+                let built = built.build();
                 match built {
                     Ok(w) => {
+                        #[cfg(target_os = "macos")]
+                        {
+                            let _ = w.set_ignore_cursor_events(true);
+                            track_pointer(&app);
+                        }
                         let _ = app.run_on_main_thread(move || {
                             place(&w, &n, true);
                             let _ = w.show();
@@ -356,7 +491,12 @@ fn set_input(win: &tauri::WebviewWindow, rects: &[Rect]) {
     gdk_win.input_shape_combine_region(&region, 0, 0);
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
+fn set_input(_win: &tauri::WebviewWindow, rects: &[Rect]) {
+    *INPUT_RECTS.lock().unwrap() = rects.iter().filter(|r| r.w > 0.0 && r.h > 0.0).copied().collect();
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn set_input(_win: &tauri::WebviewWindow, _rects: &[Rect]) {}
 
 /// Keyboard focus for the Notch:
@@ -380,8 +520,14 @@ fn set_keyboard(win: &tauri::WebviewWindow, mode: &str) {
     }
 }
 
+/// macOS: the window becomes key when you click into it; "grab" (a text field was
+/// clicked) makes sure it is.
 #[cfg(not(target_os = "linux"))]
-fn set_keyboard(_win: &tauri::WebviewWindow, _mode: &str) {}
+fn set_keyboard(win: &tauri::WebviewWindow, mode: &str) {
+    if mode == "grab" {
+        let _ = win.set_focus();
+    }
+}
 
 // ---------- status for the collapsed Notch ----------
 
@@ -395,8 +541,44 @@ pub struct Power {
     pub minutes_left: Option<u64>,
 }
 
+/// macOS: battery state from `pmset -g batt`, or None on a Mac without a battery.
+#[cfg(target_os = "macos")]
+pub fn mac_power() -> Option<Power> {
+    let out = std::process::Command::new("pmset").args(["-g", "batt"]).output().ok()?;
+    parse_pmset(&String::from_utf8_lossy(&out.stdout))
+}
+
+/// `Now drawing from 'AC Power'` / ` -InternalBattery-0 (id=…)\t85%; charging; 1:23 remaining present: true`
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn parse_pmset(text: &str) -> Option<Power> {
+    let plugged = text.lines().next().is_some_and(|l| l.contains("AC Power"));
+    let line = text.lines().find(|l| l.contains("InternalBattery"))?;
+    let info = line.split_once('\t').map(|(_, r)| r).unwrap_or(line);
+    let mut parts = info.split(';').map(str::trim);
+    let percent: f32 = parts.next()?.trim_end_matches('%').parse().ok()?;
+    let state = parts.next().unwrap_or("");
+    let minutes_left = parts.next().and_then(|r| {
+        let (h, m) = r.split_whitespace().next()?.split_once(':')?;
+        let t = h.parse::<u64>().ok()? * 60 + m.parse::<u64>().ok()?;
+        (t > 0).then_some(t)
+    });
+    let full = state == "charged" || percent >= 100.0 && plugged;
+    Some(Power {
+        percent: percent.clamp(0.0, 100.0),
+        charging: state == "charging" || plugged && (full || state == "AC attached"),
+        plugged: plugged || state == "charging",
+        full,
+        minutes_left: if state == "discharging" { minutes_left } else { None },
+    })
+}
+
 /// Battery state, or None on a desktop PC (no system battery).
 pub fn power(root: &std::path::Path) -> Option<Power> {
+    #[cfg(target_os = "macos")]
+    if std::env::var_os("NEXUS_POWER_SUPPLY_DIR").is_none() {
+        let _ = root;
+        return mac_power();
+    }
     let b = crate::sysmon::read_battery(root)?;
     let plugged = ac_online(root);
     let status = b.status.as_str();
@@ -800,6 +982,10 @@ pub mod commands {
 
     #[tauri::command]
     pub fn shelf_reveal(path: String) -> R<()> {
+        // macOS: Finder, with the file selected.
+        #[cfg(target_os = "macos")]
+        return std::process::Command::new("open").arg("-R").arg(&path).spawn().map(|_| ()).map_err(|e| e.to_string());
+        #[allow(unreachable_code)]
         // Open the folder that holds the file (Dolphin selects it with --select).
         if crate::desktop::which("dolphin") {
             std::process::Command::new("dolphin")
@@ -860,6 +1046,17 @@ mod tests {
         supply(&d, "hidpp_battery_0", &[("type", "Battery"), ("scope", "Device"), ("capacity", "80"), ("status", "Discharging")]);
         supply(&d, "AC", &[("type", "Mains"), ("online", "1")]);
         assert!(power(&d).is_none());
+    }
+
+    #[test]
+    fn pmset_battery() {
+        let p = parse_pmset("Now drawing from 'Battery Power'\n -InternalBattery-0 (id=1234)\t85%; discharging; 3:10 remaining present: true\n").unwrap();
+        assert_eq!((p.percent, p.charging, p.plugged, p.full, p.minutes_left), (85.0, false, false, false, Some(190)));
+        let p = parse_pmset("Now drawing from 'AC Power'\n -InternalBattery-0 (id=1234)\t42%; charging; 0:51 remaining present: true\n").unwrap();
+        assert!(p.charging && p.plugged && !p.full && p.minutes_left.is_none());
+        let p = parse_pmset("Now drawing from 'AC Power'\n -InternalBattery-0 (id=1)\t100%; charged; 0:00 remaining present: true\n").unwrap();
+        assert!(p.full && p.charging);
+        assert!(parse_pmset("Now drawing from 'AC Power'\n").is_none());
     }
 
     #[test]
