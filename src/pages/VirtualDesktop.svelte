@@ -154,6 +154,13 @@
   async function allowView(id: string, allow: boolean) {
     await app.attempt(() => api.vdDeviceAllowView(id, allow));
   }
+  async function allowInput(id: string, allow: boolean) {
+    await app.attempt(() => api.vdDeviceAllowInput(id, allow));
+  }
+  async function forgetInput() {
+    await app.attempt(() => api.vdInputForget(), "Remote control ended; KDE asks again next time");
+    load();
+  }
   async function stopMirror(conn?: number) {
     await app.attempt(() => api.vdMirrorStop(conn), conn == null ? "Screen sharing stopped" : undefined);
   }
@@ -486,7 +493,7 @@
                 <li><Icon name="CircleCheck" size={15} class="ok-text" /> Screen mirroring to the device's browser, with quality presets, adaptive bitrate and live statistics (press Show screen on the device)</li>
                 <li><Icon name="CircleCheck" size={15} class="ok-text" /> Devices as real extra displays (KWin virtual outputs), placed next to your monitors (press Use as extra display on the device)</li>
                 <li><Icon name="CircleCheck" size={15} class="ok-text" /> Several devices at once, saved layouts that start by themselves when their devices connect</li>
-                <li><Icon name="Clock" size={15} /> Using this computer from the device (touch, mouse, keyboard): not built yet</li>
+                <li><Icon name="CircleCheck" size={15} class="ok-text" /> Using this computer from the device: touch, Apple Pencil, mouse or trackpad, hardware and on-screen keyboard (allow it per device, then press Control on the device)</li>
                 <li><Icon name="Clock" size={15} /> Native iPhone, iPad and Android apps, Quest headset: not built yet</li>
               </ul>
             </div>
@@ -610,6 +617,7 @@
                   </select></dd>
               </dl>
               <label class="check small"><input type="checkbox" checked={d.allow_view} onchange={(e) => allowView(d.id, e.currentTarget.checked)} /> Can view the screen or be an extra display without asking</label>
+              <label class="check small"><input type="checkbox" checked={d.allow_input} onchange={(e) => allowInput(d.id, e.currentTarget.checked)} /> Can control this computer (touch, mouse, keyboard) while it shows a screen{st.input?.conns?.some((c) => conns.some((x) => x.id === c && x.device === d.id)) ? " · controlling now" : ""}</label>
               <p class="muted tiny-note">Details are reported by the device's browser.</p>
               <div class="row wrap">
                 {#if renaming === d.id}
@@ -786,6 +794,16 @@
               <div class="col tight"><span>{e.label} <span class="muted small">{e.element}</span></span><span class="muted small selectable">{e.detail}</span></div>
             </div>
           {/each}
+        </div>
+        <div class="card">
+          <div class="row"><h2 class="grow">Remote control</h2>
+            {#if st.input?.remembered || st.input?.state === "on"}<button class="small" onclick={forgetInput}>End and ask again next time</button>{/if}</div>
+          <p class="small">{st.input?.state === "on"
+            ? `On: ${st.input.conns.length} device${st.input.conns.length === 1 ? "" : "s"} controlling this computer (${st.input.devices.join(", ") || "no input devices yet"}).`
+            : st.input?.state === "starting" ? "Starting: answer KDE's remote control dialog if it is open."
+            : st.input?.state === "error" ? `Stopped: ${st.input.error}` : "Off: no device controls this computer."}</p>
+          <p class="small muted">A device can control this computer only while it shows a screen, and only if you turned on "Can control this computer" for it under Devices. The first time, KDE asks whether NEXUS may control the input; NEXUS keeps that answer until you reset it here.
+            Input goes through KDE's remote desktop portal and libei, the same route KDE's own remote desktop uses. Keys go by position, so your computer's keyboard layout applies; text from the iPad's on-screen keyboard is typed as on a US layout.</p>
         </div>
         <div class="card">
           <div class="row"><h2 class="grow">Shared screen</h2>

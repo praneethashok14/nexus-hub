@@ -513,6 +513,20 @@ impl Mirror {
         st.viewers.get(&conn).filter(|v| v.request.is_none()).and_then(|v| v.session)
     }
 
+    /// Which screen a viewer's input goes to: its extra display, or the screen it mirrors
+    /// (by the position the portal reported, when it did). `None` while it isn't watching.
+    pub fn input_target(&self, conn: u64) -> Option<super::input::Target> {
+        use super::input::Target;
+        let st = self.st.lock().unwrap();
+        let sid = st.viewers.get(&conn).filter(|v| v.request.is_none()).and_then(|v| v.session)?;
+        let s = st.sessions.get(&sid).filter(|s| s.running)?;
+        Some(match (&s.kind, &s.output) {
+            (Kind::Extend { .. }, Some(o)) => Target::Output(o.clone()),
+            (Kind::Extend { .. }, None) => Target::Unknown,
+            (Kind::Mirror, _) => Target::Monitor(s.source.as_ref().and_then(|src| src.position())),
+        })
+    }
+
     /// A viewer's decoder needs a keyframe.
     pub fn keyframe(&self, conn: u64) {
         let mut st = self.st.lock().unwrap();

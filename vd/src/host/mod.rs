@@ -4,6 +4,8 @@
 pub mod capture;
 pub mod control;
 pub mod display;
+pub mod input;
+pub mod keys;
 pub mod mdns;
 pub mod mirror;
 pub mod net;
@@ -85,6 +87,7 @@ pub struct Host {
     pub mdns: Mutex<mdns::Mdns>,
     pub events: broadcast::Sender<Event>,
     pub mirror: mirror::Mirror,
+    pub input: input::Input,
     pub started_ms: i64,
     next_conn: AtomicU64,
     cert_ips: Mutex<Vec<IpAddr>>,
@@ -115,6 +118,7 @@ impl Host {
             mdns: Mutex::new(mdns::Mdns::default()),
             events,
             mirror: mirror::Mirror::default(),
+            input: input::Input::default(),
             started_ms: now_ms(),
             next_conn: AtomicU64::new(1),
             cert_ips: Mutex::new(ips),
@@ -209,6 +213,7 @@ impl Host {
                     caps: d.caps.clone(),
                     online: conns.iter().any(|c| c.device.as_deref() == Some(d.id.as_str()) && c.state == "authenticated"),
                     allow_view: d.allow_view,
+                    allow_input: d.allow_input,
                     placement: d.placement.clone(),
                     display: self.mirror.output_of(&d.id).map(|(o, _)| o),
                 })
@@ -255,6 +260,7 @@ impl Host {
             source_remembered: capture::has_token(&self.data_dir, false),
             virtual_remembered: capture::has_token(&self.data_dir, true),
             plasma: platform::plasma_version().map(|(a, b)| format!("{a}.{b}")),
+            input: self.input.status(&self.data_dir),
             layouts,
             active_layout,
         }
@@ -267,6 +273,21 @@ impl Host {
             let d = s.get_mut(id).ok_or("No such device.")?;
             d.allow_view = allow;
             s.save()?;
+        }
+        self.changed();
+        Ok(())
+    }
+
+    /// Lets a device control this computer (or not). Turning it off stops it at once.
+    pub fn device_allow_input(&self, id: &str, allow: bool) -> Result<(), String> {
+        {
+            let mut s = self.store.lock().unwrap();
+            let d = s.get_mut(id).ok_or("No such device.")?;
+            d.allow_input = allow;
+            s.save()?;
+        }
+        if !allow {
+            self.input.revoke_device(self, id, "Control of this computer was turned off in NEXUS Hub.");
         }
         self.changed();
         Ok(())
@@ -533,6 +554,7 @@ impl Host {
                 last_address: req.address.to_string(),
                 caps: req.caps.clone(),
                 allow_view: false,
+                allow_input: false,
                 placement: Placement::default(),
             });
             s.save()?;
@@ -626,6 +648,9 @@ impl Host {
             }
             if n.is_multiple_of(60) {
                 self.refresh_addresses();
+            }
+            if n.is_multiple_of(2) && self.input.active() {
+                self.input.tick(&self);
             }
             if n.is_multiple_of(2) && self.mirror.active() {
                 self.mirror.tick(&self, self.config().stream.adaptive).await;

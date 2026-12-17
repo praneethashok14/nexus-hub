@@ -142,6 +142,15 @@ async fn handle(host: &Arc<Host>, cmd: &str, args: &Value) -> Result<Value, Stri
             host.device_allow_view(str_arg(args, "id")?, args["allow"].as_bool().unwrap_or(false))?;
             Ok(Value::Null)
         }
+        "device_allow_input" => {
+            host.device_allow_input(str_arg(args, "id")?, args["allow"].as_bool().unwrap_or(false))?;
+            Ok(Value::Null)
+        }
+        // Ends remote control now and forgets that it was allowed in the system dialog.
+        "input_forget" => {
+            host.input.close(host, true);
+            Ok(Value::Null)
+        }
         "view_decide" => {
             host.mirror.decide(host, str_arg(args, "id")?, str_arg(args, "decision")?)?;
             Ok(Value::Null)

@@ -98,6 +98,20 @@ select {
 /* Screen viewer: full window, black, the picture scaled to fit. */
 #viewer { position: fixed; inset: 0; background: #000; z-index: 10; display: flex; align-items: center; justify-content: center; touch-action: none; }
 #screen { width: 100%; height: 100%; object-fit: contain; display: block; }
+#screen.control { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; cursor: none; }
+.v-bar button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+.v-handle {
+  position: absolute; top: calc(4px + env(safe-area-inset-top)); left: 50%; transform: translateX(-50%);
+  min-height: 0; width: auto; padding: 2px 18px; border-radius: 10px; font-size: 14px; line-height: 1;
+  background: rgba(35, 38, 41, 0.7); color: #eff0f1; border: 1px solid #3a3f44; opacity: 0.75;
+}
+.v-toast {
+  position: absolute; bottom: calc(18px + env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%);
+  max-width: min(90vw, 520px); color: #eff0f1; background: rgba(35, 38, 41, 0.92); padding: 10px 14px;
+  border-radius: 10px; border: 1px solid #3a3f44; font-size: 14px; pointer-events: none;
+}
+/* Off screen but focusable, so the on-screen keyboard can come up. */
+.v-text { position: absolute; left: 0; bottom: 0; width: 1px; height: 1px; opacity: 0; padding: 0; border: 0; font-size: 16px; resize: none; }
 .v-bar {
   position: absolute; top: calc(10px + env(safe-area-inset-top)); left: 50%; transform: translateX(-50%);
   display: flex; gap: 8px; padding: 6px; border-radius: 12px;

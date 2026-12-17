@@ -207,16 +207,37 @@ the existing WSS connection decoded with WebCodecs.
   arguments and applies them to a JSON file): sizes, placement maths, several sessions at
   once, layouts. Not yet tested against a real KWin virtual output.
 
-### 3.4 Input (Phase 3)
+### 3.4 Input (Phase 3, built in 1.7.0)
 
-Wayland does not let ordinary clients inject input. Supported route: the
-**RemoteDesktop portal** (KDE implements it; with portal v2 `ConnectToEIS` gives a
-**libei** connection for pointer, keyboard and touch). The user approves in KDE's own
-dialog; NVD additionally keeps a per-device "may control this computer" switch (off by
-default) and the host refuses input messages from devices without it. Coordinates are
-sent normalised (0–1) relative to the streamed output and mapped by the host to that
-output's logical geometry, so scale and rotation are handled in one place. `uinput`
-is rejected: it needs the `input` group (effectively root-equivalent for input).
+Wayland does not let ordinary clients inject input. Route: the **RemoteDesktop portal**
+(KDE implements it; version 2's `ConnectToEIS` gives a **libei** connection for pointer,
+keyboard and touch). `uinput` is rejected: it needs the `input` group (effectively
+root-equivalent for input).
+
+- Permission, twice: each device has "Can control this computer" in the Hub (off by
+  default; turning it off stops the device at once), and KDE's own remote control dialog
+  asks once. Its answer is kept with a restore token (`remotedesktop.token`,
+  `persist_mode=2`); the Hub's Remote control card ends the session and forgets it.
+- A device may send input only while it shows a screen (mirror or extra display). The host
+  refuses `input_start` otherwise, and drops input from connections that didn't start.
+- One portal session and libei connection serve every device. It opens on the first
+  `input_start` and closes 20 s after the last device stops. libei's event stream isn't
+  `Send`, so it runs on its own thread with a current-thread tokio runtime.
+- Coordinates: the client sends 0–1 across the picture (letterboxing removed). The host
+  maps them onto the screen that picture shows: the extra display's KScreen output, or
+  for a mirror the output at the position the portal reported (else the primary one).
+  libei's region for that screen (matched by mapping id or position) wins over KScreen's
+  geometry, since libei drops positions outside its regions. Positions are clamped inside.
+- Keys go by DOM `code` → evdev, so the computer's layout decides the character. Text from
+  an on-screen keyboard (which reports no reliable codes) goes as `text` and is typed as
+  on a US layout. Everything a device holds (keys, buttons, touches) is let go when it
+  stops, disconnects or loses permission.
+- Client (`vd/client/input.js`): mouse, trackpad and Apple Pencil act as a mouse (hover
+  moves the pointer). Touch acts as a mouse by default (tap = click, hold = right click,
+  drag = drag, two fingers = scroll, two-finger tap = right click) or as a touchscreen.
+  ⌘ acts as Ctrl on Apple devices. The bar hides; a small handle brings it back.
+- Test hook: `NEXUS_VD_TEST_EIS=<socket>` connects to an EIS server instead of the portal
+  (tested in the cloud with reis's demo server, logging what arrives).
 
 ### 3.5 PWA client
 
@@ -281,6 +302,10 @@ client → host  auth    {device, secret}        → host: welcome {device:{id,n
 host → client  ping    {n}  → client pong {n}  (round-trip time, measured by the host)
 client → host  caps    {...}                    (updated capabilities, e.g. battery)
 host → client  revoked {}                       then close
+client → host  input_start {} / input_stop {}  → host: input_state {state, message}
+client → host  input {ev:[{k:"move",x,y} | {k:"button",b,down} | {k:"scroll",dx,dy,discrete}
+               | {k:"scroll_stop"} | {k:"key",code,down} | {k:"text",s}
+               | {k:"touch",id,phase,x,y} | {k:"release"}]}
 ```
 
 `caps` are measured by the client, never assumed: screen size × devicePixelRatio,
@@ -296,7 +321,7 @@ where exposed). The Hub labels them "reported by the device".
 | 0 | Inspection, research, this plan | done |
 | 1 | Hub section, overview, host service + local API, mDNS, QR pairing, PWA, devices (rename/revoke/disconnect), real RTT, display list, readiness checks | built in 1.2.0 |
 | 2 | Portal capture → GStreamer H.264 → WSS + WebCodecs, quality presets, adaptive bitrate, real stats, reconnection, viewing approval | built in 1.3.0 |
-| 3 | RemoteDesktop portal + libei input, per-device input permission, coordinate mapping | not started |
+| 3 | RemoteDesktop portal + libei input, per-device input permission, coordinate mapping | built in 1.7.0 |
 | 4 | Virtual outputs (portal `VIRTUAL`), placement through KScreen, arrangement editor | built in 1.4.0 |
 | 5 | Several clients and displays, saved layouts, session management | built in 1.4.0 |
 | 6 | iOS/Android polish, native clients where browsers fall short | not started |

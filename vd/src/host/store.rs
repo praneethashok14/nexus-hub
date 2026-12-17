@@ -23,6 +23,9 @@ pub struct Device {
     /// May view the screen without asking each time.
     #[serde(default)]
     pub allow_view: bool,
+    /// May control this computer while it shows a screen.
+    #[serde(default)]
+    pub allow_input: bool,
     /// Where it goes as an extra display.
     #[serde(default)]
     pub placement: crate::proto::Placement,
@@ -183,6 +186,7 @@ mod tests {
             last_address: "192.168.1.9".into(),
             caps: Value::Null,
             allow_view: false,
+            allow_input: false,
             placement: Default::default(),
         });
         s.save().unwrap();

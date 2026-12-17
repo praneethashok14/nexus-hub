@@ -25,8 +25,9 @@ export interface VdSettings { enabled: boolean; port: number; name: string; mdns
 // NEXUS Virtual Desktop (types mirror vd/src/proto.rs)
 export interface VdDevice {
   id: string; name: string; platform: string; form: string; paired_at: number; last_seen: number; last_address: string;
-  caps: VdCaps; online: boolean; allow_view: boolean; placement: VdPlacement; display: string | null;
+  caps: VdCaps; online: boolean; allow_view: boolean; allow_input: boolean; placement: VdPlacement; display: string | null;
 }
+export interface VdInputStatus { state: "off" | "starting" | "on" | "error"; error: string | null; remembered: boolean; devices: string[]; conns: number[] }
 export interface VdPlacement { side: "right" | "left" | "above" | "below"; relative_to: string; scale: number }
 export interface VdLayoutEntry { device: string; mode: "mirror" | "extend"; quality: VdQuality; placement: VdPlacement }
 export interface VdLayout { id: string; name: string; entries: VdLayoutEntry[]; created_at: number }
@@ -69,6 +70,7 @@ export interface VdStatus {
   devices: VdDevice[]; connections: VdConnection[]; pairing: VdPairing | null; requests: VdRequest[];
   sessions: VdSession[]; mirror_error: string | null; view_requests: VdViewRequest[]; source_remembered: boolean;
   virtual_remembered: boolean; plasma: string | null; layouts: VdLayout[]; active_layout: string | null;
+  input?: VdInputStatus;
 }
 export interface VdState { enabled: boolean; running: boolean; error: string | null; status: VdStatus | null }
 export interface VdCheck { id: string; label: string; state: "ok" | "warn" | "missing" | "info"; detail: string }
@@ -403,6 +405,8 @@ export const api = {
   vdRestart: () => invoke<void>("vd_restart"),
   vdViewDecide: (id: string, decision: "once" | "always" | "decline") => invoke<void>("vd_view_decide", { id, decision }),
   vdDeviceAllowView: (id: string, allow: boolean) => invoke<void>("vd_device_allow_view", { id, allow }),
+  vdDeviceAllowInput: (id: string, allow: boolean) => invoke<void>("vd_device_allow_input", { id, allow }),
+  vdInputForget: () => invoke<void>("vd_input_forget"),
   vdMirrorStop: (conn?: number) => invoke<void>("vd_mirror_stop", { conn: conn ?? null }),
   vdMirrorQuality: (quality: VdQuality, session?: number) => invoke<void>("vd_mirror_quality", { quality, session: session ?? null }),
   vdMirrorForgetSource: (virtualScreen = false) => invoke<void>("vd_mirror_forget_source", { virtualScreen }),

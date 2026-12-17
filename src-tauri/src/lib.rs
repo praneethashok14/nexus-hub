@@ -376,6 +376,8 @@ pub fn run() {
             vd::commands::vd_restart,
             vd::commands::vd_view_decide,
             vd::commands::vd_device_allow_view,
+            vd::commands::vd_device_allow_input,
+            vd::commands::vd_input_forget,
             vd::commands::vd_mirror_stop,
             vd::commands::vd_mirror_quality,
             vd::commands::vd_mirror_forget_source,

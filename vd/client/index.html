@@ -74,7 +74,7 @@
       </div>
       <div class="card" id="mirror-card">
         <h3>Use with the computer</h3>
-        <p class="muted small" id="mirror-intro"><b>Show screen</b> mirrors one of the computer's screens. <b>Use as extra display</b> makes this device a new screen of the computer, next to the others: move windows onto it like onto a second monitor. You can watch, but not control it yet: touch, mouse and keyboard come in a later NEXUS update.</p>
+        <p class="muted small" id="mirror-intro"><b>Show screen</b> mirrors one of the computer's screens. <b>Use as extra display</b> makes this device a new screen of the computer, next to the others: move windows onto it like onto a second monitor. Press <b>Control</b> on the screen to use the computer from here with touch, Apple Pencil, a mouse or trackpad and a keyboard (it has to be allowed for this device in NEXUS Hub first).</p>
         <label class="field"><span>Quality</span>
           <select id="mirror-quality">
             <option value="">Computer's default</option>
@@ -140,10 +140,19 @@
         <option value="latency">Low Latency</option>
         <option value="custom">Custom</option>
       </select>
+      <button id="v-control" aria-pressed="false" title="Use the computer from this device">Control</button>
+      <button id="v-kbd" hidden title="Show the on-screen keyboard">Keyboard</button>
+      <select id="v-touch" hidden aria-label="Touch acts as">
+        <option value="mouse">Touch: mouse</option>
+        <option value="touch">Touch: touchscreen</option>
+      </select>
       <button id="v-stats-btn" aria-pressed="false">Stats</button>
       <button id="v-full">Full screen</button>
     </div>
     <div class="v-stats" id="v-stats" hidden></div>
+    <button class="v-handle" id="v-handle" hidden aria-label="Show the controls">•••</button>
+    <div class="v-toast" id="v-toast" hidden></div>
+    <textarea id="v-text" class="v-text" aria-label="Typing to the computer" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false"></textarea>
   </div>
 </body>
 </html>

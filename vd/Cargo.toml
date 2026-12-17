@@ -23,7 +23,7 @@ default = ["host"]
 host = [
   "dep:tokio", "dep:rustls", "dep:tokio-rustls", "dep:hyper", "dep:hyper-util", "dep:http-body-util",
   "dep:tokio-tungstenite", "dep:rcgen", "dep:sha2", "dep:libc", "dep:qrcode", "dep:mdns-sd", "dep:getrandom",
-  "dep:base64", "dep:log", "dep:futures-util", "dep:gst", "dep:gst-app", "dep:ashpd",
+  "dep:base64", "dep:log", "dep:futures-util", "dep:gst", "dep:gst-app", "dep:ashpd", "dep:reis",
 ]
 
 [dependencies]
@@ -45,7 +45,9 @@ getrandom = { version = "0.4", optional = true }
 base64 = { version = "0.22", optional = true }
 log = { version = "0.4", optional = true }
 # Phase 2: screen capture through the ScreenCast portal (PipeWire), encoding with GStreamer
-ashpd = { version = "0.14", default-features = false, features = ["tokio", "screencast"], optional = true }
+ashpd = { version = "0.14", default-features = false, features = ["tokio", "screencast", "remote_desktop"], optional = true }
+# Phase 3: input from devices through the RemoteDesktop portal's libei connection (ConnectToEIS)
+reis = { version = "0.7", features = ["tokio"], optional = true }
 gst = { package = "gstreamer", version = "0.25", optional = true }
 gst-app = { package = "gstreamer-app", version = "0.25", optional = true }
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"], optional = true }

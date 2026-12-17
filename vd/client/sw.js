@@ -1,7 +1,7 @@
 // Keeps the page's files cached and makes the page installable (the connection itself
 // always needs the computer).
-const CACHE = "nexus-vd-7";
-const FILES = ["/", "/app.js", "/caps.js", "/player.js", "/style.css", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png"];
+const CACHE = "nexus-vd-8";
+const FILES = ["/", "/app.js", "/caps.js", "/player.js", "/input.js", "/style.css", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png"];
 
 self.addEventListener("install", (e) => {
   // A file that fails to load must not stop the worker from installing.

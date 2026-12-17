@@ -21,7 +21,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 /// App ID the portal shows in its dialog (NEXUS Hub's desktop file).
-const APP_ID: &str = "io.github.praneethashok14.nexus";
+pub const APP_ID: &str = "io.github.praneethashok14.nexus";
 
 pub fn init() -> Result<(), String> {
     static INIT: OnceLock<Result<(), String>> = OnceLock::new();
@@ -243,6 +243,8 @@ pub struct PortalSource {
     node: u32,
     serial: Option<u64>,
     pub size: Option<(u32, u32)>,
+    /// Where the screen is on the desktop (logical pixels), when the portal says.
+    pub position: Option<(i32, i32)>,
     pub label: String,
 }
 
@@ -271,6 +273,13 @@ impl Source {
         match self {
             Source::Portal(_) => "portal",
             Source::Test(_) => "test",
+        }
+    }
+
+    pub fn position(&self) -> Option<(i32, i32)> {
+        match self {
+            Source::Portal(p) => p.position,
+            Source::Test(_) => None,
         }
     }
 
@@ -357,10 +366,11 @@ pub async fn open_portal(data_dir: &Path, virt: bool) -> Result<PortalSource, St
         None => what.to_string(),
     };
     log::info!("portal stream: node {} serial {:?} size {:?}", stream.pipe_wire_node_id(), stream.pipewire_serial(), size);
-    Ok(PortalSource { node: stream.pipe_wire_node_id(), serial: stream.pipewire_serial(), size, label, fd, proxy, session })
+    let position = stream.position();
+    Ok(PortalSource { node: stream.pipe_wire_node_id(), serial: stream.pipewire_serial(), size, position, label, fd, proxy, session })
 }
 
-fn portal_error(e: ashpd::Error) -> String {
+pub fn portal_error(e: ashpd::Error) -> String {
     use ashpd::desktop::ResponseError;
     match e {
         ashpd::Error::Response(ResponseError::Cancelled) => "Screen sharing was cancelled on the computer.".into(),

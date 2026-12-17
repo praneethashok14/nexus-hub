@@ -15,6 +15,7 @@
 //! `Vec<`[`Check`]`>`, `displays` → [`DisplaysReport`], `pair_start` → [`PairingInfo`],
 //! `pair_cancel`, `pair_decide {id, accept}`, `device_rename {id, name}`,
 //! `device_revoke {id}`, `device_disconnect {id}`, `device_allow_view {id, allow}`,
+//! `device_allow_input {id, allow}`, `input_forget`,
 //! `view_decide {id, decision}` ("once" | "always" | "decline"), `mirror_stop {conn?}`,
 //! `mirror_quality {quality, session?}`, `mirror_forget_source`, `encoders` →
 //! `Vec<`[`EncoderInfo`]`>`, `session_stop {id}`, `display_place {output, placement}`,
@@ -230,11 +231,30 @@ pub struct Status {
     /// Plasma version, when known ("6.8"): resizable virtual displays need 6.8.
     #[serde(default)]
     pub plasma: Option<String>,
+    /// Remote control (input from devices).
+    #[serde(default)]
+    pub input: InputStatus,
     #[serde(default)]
     pub layouts: Vec<Layout>,
     /// The layout in use: its devices start by themselves when they connect.
     #[serde(default)]
     pub active_layout: Option<String>,
+}
+
+/// Remote control through the RemoteDesktop portal (libei).
+#[derive(Serialize, Deserialize, Debug, Clone, Default)]
+#[serde(default)]
+pub struct InputStatus {
+    /// "off" | "starting" | "on" | "error"
+    pub state: String,
+    /// Why it isn't working, when it failed.
+    pub error: Option<String>,
+    /// Remote control was allowed in the system dialog and is remembered.
+    pub remembered: bool,
+    /// What the computer gave NEXUS: "pointer", "touch", "keyboard".
+    pub devices: Vec<String>,
+    /// Connections controlling the computer right now.
+    pub conns: Vec<u64>,
 }
 
 /// Where an extra display sits, relative to another output.
@@ -393,6 +413,9 @@ pub struct DeviceInfo {
     /// May view the screen without asking each time.
     #[serde(default)]
     pub allow_view: bool,
+    /// May control this computer (touch, mouse, keyboard) while it shows a screen.
+    #[serde(default)]
+    pub allow_input: bool,
     /// Where this device goes as an extra display.
     #[serde(default)]
     pub placement: Placement,
@@ -555,6 +578,47 @@ pub enum ClientMsg {
     KeyframeRequest {},
     /// Measured on the device, about once a second.
     Stats { stats: ClientStats },
+    /// Control the computer from this device while it shows a screen (needs "Can
+    /// control this computer" in NEXUS Hub). Answered with [`HostMsg::InputState`].
+    InputStart {},
+    InputStop {},
+    /// Input, in order. Positions are 0–1 across the picture of the screen this device
+    /// shows; the host maps them onto that screen.
+    Input { ev: Vec<InputEvent> },
+}
+
+/// One input event from a device (see [`ClientMsg::Input`]).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(tag = "k", rename_all = "snake_case")]
+pub enum InputEvent {
+    /// Pointer to a position.
+    Move { x: f64, y: f64 },
+    /// Mouse button as in DOM `MouseEvent.button`: 0 left, 1 middle, 2 right, 3 back, 4 forward.
+    Button { b: u8, down: bool },
+    /// Scrolling: `discrete` = wheel clicks (1 per notch), else logical pixels.
+    Scroll {
+        dx: f64,
+        dy: f64,
+        #[serde(default)]
+        discrete: bool,
+    },
+    /// The end of a smooth scroll (fingers lifted).
+    ScrollStop {},
+    /// A key by DOM `KeyboardEvent.code` (its position, so the computer's layout applies).
+    Key { code: String, down: bool },
+    /// Text typed on an on-screen keyboard; sent as key presses.
+    Text { s: String },
+    /// A touch point: `phase` "down" | "move" | "up" | "cancel".
+    Touch {
+        id: u32,
+        phase: String,
+        #[serde(default)]
+        x: f64,
+        #[serde(default)]
+        y: f64,
+    },
+    /// Let go of every key, button and touch this device holds.
+    Release {},
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Default)]
@@ -597,6 +661,10 @@ pub enum HostMsg {
     MirrorError { code: String, message: String },
     /// NEXUS Hub asks the device to start (a layout was applied).
     Start { mode: String, quality: Quality },
+    /// Control of the computer from this device: `state` "on", "off", "waiting" (the
+    /// system's remote control dialog on the computer), "denied" (not allowed in NEXUS
+    /// Hub) or "error". `message` says what to do, for people.
+    InputState { state: String, message: String },
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
@@ -630,6 +698,10 @@ mod tests {
         assert!(matches!(h, ClientMsg::Hello { proto: 1, .. }));
         let s = serde_json::to_string(&HostMsg::Revoked {}).unwrap();
         assert_eq!(s, r#"{"t":"revoked"}"#);
+        let i: ClientMsg = serde_json::from_str(r#"{"t":"input","ev":[{"k":"move","x":0.5,"y":0.25},{"k":"button","b":0,"down":true},{"k":"touch","id":3,"phase":"up"},{"k":"scroll","dx":0,"dy":-2,"discrete":true}]}"#).unwrap();
+        let ClientMsg::Input { ev } = i else { panic!() };
+        assert_eq!(ev[0], InputEvent::Move { x: 0.5, y: 0.25 });
+        assert_eq!(ev[2], InputEvent::Touch { id: 3, phase: "up".into(), x: 0.0, y: 0.0 });
         let e = serde_json::to_string(&Event::Changed).unwrap();
         assert_eq!(e, r#"{"event":"changed"}"#);
     }

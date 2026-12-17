@@ -37,6 +37,7 @@ const ASSETS: &[Asset] = &[
     Asset { path: "/app.js", mime: "text/javascript; charset=utf-8", body: include_bytes!("../../client/app.js") },
     Asset { path: "/caps.js", mime: "text/javascript; charset=utf-8", body: include_bytes!("../../client/caps.js") },
     Asset { path: "/player.js", mime: "text/javascript; charset=utf-8", body: include_bytes!("../../client/player.js") },
+    Asset { path: "/input.js", mime: "text/javascript; charset=utf-8", body: include_bytes!("../../client/input.js") },
     Asset { path: "/style.css", mime: "text/css; charset=utf-8", body: include_bytes!("../../client/style.css") },
     Asset { path: "/sw.js", mime: "text/javascript; charset=utf-8", body: include_bytes!("../../client/sw.js") },
     Asset { path: "/manifest.webmanifest", mime: "application/manifest+json", body: include_bytes!("../../client/manifest.webmanifest") },
@@ -253,7 +254,7 @@ where
     host.changed();
     log::info!("device connected from {ip} (connection {id})");
     let (mut sink, mut stream) = ws.split();
-    let hello = HostMsg::Hello { proto: PROTO_VERSION, host: host.host_info(), features: Features { mirror: true, extend: true, ..Default::default() } };
+    let hello = HostMsg::Hello { proto: PROTO_VERSION, host: host.host_info(), features: Features { mirror: true, extend: true, input: true } };
     let (vtx, mut vrx) = mpsc::channel::<Video>(VIEWER_QUEUE);
     if sink.send(text(&hello)).await.is_err() {
         finish(&host, id);
@@ -421,8 +422,30 @@ where
                         }, always);
                     }
                     ClientMsg::MirrorStop {} => {
+                        host.input.stop(&host, id);
                         if host.mirror.stop_viewer(id, Some("Stopped.")) { host.changed(); }
                     }
+                    ClientMsg::InputStart {} => {
+                        let (state, device) = host.conns.lock().unwrap().get(&id)
+                            .map(|c| (c.info.state.clone(), c.info.device.clone().unwrap_or_default()))
+                            .unwrap_or_default();
+                        let state_msg = |s: &str, m: &str| HostMsg::InputState { state: s.into(), message: m.into() };
+                        if state != "authenticated" {
+                            let _ = tx.send(Out::Msg(state_msg("error", "Sign in first.")));
+                        } else if !host.store.lock().unwrap().get(&device).is_some_and(|d| d.allow_input) {
+                            let _ = tx.send(Out::Msg(state_msg("denied", "This device may not control the computer yet. On the computer, open NEXUS Hub → Virtual Desktop → Devices and turn on \"Can control this computer\" for it.")));
+                        } else if host.mirror.input_target(id).is_none() {
+                            let _ = tx.send(Out::Msg(state_msg("error", "Show the screen or use this device as an extra display first.")));
+                        } else {
+                            host.input.start(&host, id);
+                        }
+                    }
+                    ClientMsg::InputStop {} => {
+                        if host.input.stop(&host, id) {
+                            let _ = tx.send(Out::Msg(HostMsg::InputState { state: "off".into(), message: String::new() }));
+                        }
+                    }
+                    ClientMsg::Input { ev } => host.input.handle(&host, id, ev),
                     ClientMsg::MirrorQuality { quality } => {
                         if let Some(sid) = host.mirror.session_of(id) {
                             host.mirror.set_quality(sid, quality);
@@ -483,6 +506,7 @@ where
 }
 
 fn finish(host: &Host, id: u64) {
+    host.input.stop(host, id);
     let gone = host.conns.lock().unwrap().remove(&id);
     host.mirror.disconnected(id, gone.as_ref().and_then(|c| c.info.device.as_deref()));
     host.pairing.lock().unwrap().drop_conn(id);

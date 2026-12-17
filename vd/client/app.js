@@ -3,6 +3,7 @@
 // then optionally mirror_start → binary H.264 frames shown by player.js.
 import { measureCaps, defaultName, platform, screenInfo, network, batteryManager, measureRefresh } from "/caps.js";
 import { Player, webCodecsAvailable } from "/player.js";
+import { Control } from "/input.js";
 
 const PROTO = 1;
 const $ = (id) => document.getElementById(id);
@@ -119,6 +120,7 @@ function connect(now = false) {
     state.ws = null;
     state.rtt = null;
     if (mv.open) viewerStatus("Connection lost. Reconnecting…");
+    controlOff();
     if (state.keepClosed) return;
     if (state.phase === "wait") {
       message("Connection lost", "The connection dropped while waiting for the computer. Press Add device in NEXUS Hub again.", "Start again", () => {
@@ -259,6 +261,9 @@ function onHost(m) {
       break;
     case "mirror_stats":
       mv.host = m;
+      break;
+    case "input_state":
+      onInputState(m);
       break;
     case "mirror_stopped":
       closeViewer(m.reason === "Stopped." ? null : m.reason);
@@ -489,6 +494,9 @@ const mv = {
   lastKeyReq: 0,
   barTimer: null,
   wakeLock: null,
+  wantControl: localStorage.getItem("nexus-vd:control") === "1", // turn Control on by itself
+  controlPending: false,
+  toastTimer: null,
 };
 const RESUME = "nexus-vd:mirroring";
 
@@ -506,6 +514,8 @@ const player = new Player($("screen"), {
   firstFrame() {
     $("v-status").hidden = true;
     sessionStorage.setItem(RESUME, mv.mode);
+    renderControl();
+    if (mv.wantControl && !control.on && !mv.controlPending) startControl();
     hideBarSoon();
   },
 });
@@ -570,6 +580,7 @@ async function openViewer(auto) {
   $("viewer").hidden = false;
   $("v-stats").hidden = !mv.statsOn;
   $("v-stats-btn").setAttribute("aria-pressed", String(mv.statsOn));
+  renderControl();
   viewerStatus(auto ? "Resuming…" : "Asking the computer…");
   try {
     mv.wakeLock = await navigator.wakeLock?.request("screen");
@@ -579,6 +590,7 @@ async function openViewer(auto) {
 function closeViewer(error, isError) {
   if (!mv.open && !error) return;
   mv.open = false;
+  controlOff();
   player.stop();
   $("viewer").hidden = true;
   sessionStorage.removeItem(RESUME);
@@ -674,15 +686,106 @@ $("v-full").addEventListener("click", async () => {
 
 function showBar() {
   $("v-bar").classList.remove("hide");
+  $("v-handle").hidden = true;
   clearTimeout(mv.barTimer);
 }
 function hideBarSoon() {
   clearTimeout(mv.barTimer);
   mv.barTimer = setTimeout(() => {
-    if (mv.open && player.gotFirst && $("v-status").hidden) $("v-bar").classList.add("hide");
+    if (mv.open && player.gotFirst && $("v-status").hidden) {
+      $("v-bar").classList.add("hide");
+      $("v-handle").hidden = !(control.on || mv.controlPending);
+    }
   }, 3000);
 }
+$("v-handle").addEventListener("click", () => {
+  showBar();
+  hideBarSoon();
+});
+
+// ---------- controlling the computer ----------
+const control = new Control($("screen"), $("v-text"), send);
+$("v-touch").value = control.touchMode;
+
+function toast(text, ms = 4000) {
+  clearTimeout(mv.toastTimer);
+  $("v-toast").textContent = text;
+  $("v-toast").hidden = !text;
+  if (text) mv.toastTimer = setTimeout(() => ($("v-toast").hidden = true), ms);
+}
+
+function renderControl() {
+  const can = !!(state.features && state.features.input);
+  $("v-control").hidden = !can;
+  $("v-control").setAttribute("aria-pressed", String(control.on));
+  $("v-control").textContent = mv.controlPending ? "Control…" : "Control";
+  $("v-kbd").hidden = !control.on;
+  $("v-touch").hidden = !control.on || navigator.maxTouchPoints < 1;
+}
+
+function startControl() {
+  mv.controlPending = true;
+  send({ t: "input_start" });
+  renderControl();
+}
+
+/** Control ends on this side (viewer closed, connection lost); `wantControl` stays. */
+function controlOff() {
+  control.setOn(false);
+  mv.controlPending = false;
+  renderControl();
+}
+
+function onInputState(m) {
+  mv.controlPending = m.state === "waiting";
+  if (m.state === "on") {
+    control.setOn(true);
+    toast(mv.wantControl ? "" : "You can use the computer from here now.", 2500);
+    mv.wantControl = true;
+    localStorage.setItem("nexus-vd:control", "1");
+    hideBarSoon();
+  } else {
+    control.setOn(false);
+    if (m.state === "waiting") {
+      showBar();
+      toast(m.message, 180000);
+    } else if (m.state === "denied" || m.state === "error") {
+      // asked by hand or not: it won't work by itself, so stop trying
+      mv.wantControl = false;
+      localStorage.setItem("nexus-vd:control", "0");
+      showBar();
+      toast(m.message, 10000);
+    } else if (m.message) {
+      toast(m.message);
+    }
+  }
+  renderControl();
+}
+
+$("v-control").addEventListener("click", () => {
+  if (control.on || mv.controlPending) {
+    send({ t: "input_stop" });
+    mv.wantControl = false;
+    localStorage.setItem("nexus-vd:control", "0");
+    controlOff();
+    toast("");
+    showBar();
+    hideBarSoon();
+  } else {
+    mv.wantControl = false; // set once it works
+    startControl();
+  }
+});
+$("v-kbd").addEventListener("click", () => {
+  control.showKeyboard();
+  hideBarSoon();
+});
+$("v-touch").addEventListener("change", () => {
+  control.setTouchMode($("v-touch").value);
+  hideBarSoon();
+});
 $("screen").addEventListener("pointerup", () => {
+  if (control.on || mv.controlPending) return; // taps are for the computer; the handle shows the bar
   if ($("v-bar").classList.contains("hide")) {
     showBar();
     hideBarSoon();

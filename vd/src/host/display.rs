@@ -38,7 +38,7 @@ pub fn wait_gone(before: &[String]) {
     }
 }
 
-fn logical(o: &Output, scale: f64) -> (i64, i64) {
+pub fn logical(o: &Output, scale: f64) -> (i64, i64) {
     let rotated = o.rotation == 2 || o.rotation == 8;
     let (w, h) = if rotated { (o.height, o.width) } else { (o.width, o.height) };
     let s = if scale > 0.0 { scale } else { 1.0 };

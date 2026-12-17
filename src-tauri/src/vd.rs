@@ -362,6 +362,17 @@ pub mod commands {
         call("device_allow_view", json!({ "id": id, "allow": allow }), QUICK).await.map(|_| ())
     }
 
+    #[tauri::command]
+    pub async fn vd_device_allow_input(id: String, allow: bool) -> R<()> {
+        call("device_allow_input", json!({ "id": id, "allow": allow }), QUICK).await.map(|_| ())
+    }
+
+    /// Ends remote control and forgets that it was allowed in the system dialog.
+    #[tauri::command]
+    pub async fn vd_input_forget() -> R<()> {
+        call("input_forget", Value::Null, QUICK).await.map(|_| ())
+    }
+
     /// Stops one device's view (`conn`), or all screen sharing.
     #[tauri::command]
     pub async fn vd_mirror_stop(conn: Option<u64>) -> R<()> {
