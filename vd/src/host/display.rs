@@ -70,6 +70,23 @@ pub fn arrange(outputs: &[Output], target: &str, p: &Placement, scale: f64) -> R
         "below" => (reference.x, reference.y + rh),
         _ => (reference.x + rw, reference.y),
     };
+    // Next to the reference there may already be another monitor: go past it, or both
+    // would show the same part of the desktop.
+    let (mut x, mut y) = (x, y);
+    for _ in 0..on.len() {
+        let hit = on.iter().filter(|o| o.name != target && o.replica_of == 0).find(|o| {
+            let (w, h) = logical(o, o.scale);
+            x < o.x + w && o.x < x + tw && y < o.y + h && o.y < y + th
+        });
+        let Some(o) = hit else { break };
+        let (w, h) = logical(o, o.scale);
+        match p.side.as_str() {
+            "left" => x = o.x - tw,
+            "above" => y = o.y - th,
+            "below" => y = o.y + h,
+            _ => x = o.x + w,
+        }
+    }
     let mut pos: Vec<(String, i64, i64)> = on.iter().map(|o| if o.name == target { (o.name.clone(), x, y) } else { (o.name.clone(), o.x, o.y) }).collect();
     let min_x = pos.iter().map(|p| p.1).min().unwrap_or(0);
     let min_y = pos.iter().map(|p| p.2).min().unwrap_or(0);
@@ -198,6 +215,18 @@ mod tests {
         let below = arrange(&o, "Virtual-x", &Placement { side: "below".into(), ..Default::default() }, 2.0).unwrap();
         assert_eq!(below[1], ("Virtual-x".into(), 0, 1280));
         assert!(arrange(&o, "nope", &Placement::default(), 1.0).is_err());
+    }
+
+    #[test]
+    fn goes_past_another_monitor() {
+        let o = vec![
+            out("eDP-1", 0, 0, 1920, 1080, 1.35, true),
+            out("HDMI-A-1", 1423, 0, 1920, 1080, 1.0, false),
+            out("Virtual-x", 0, 0, 2360, 1640, 2.0, false),
+        ];
+        let p = arrange(&o, "Virtual-x", &Placement::default(), 2.0).unwrap();
+        assert_eq!(p[2], ("Virtual-x".into(), 3343, 0));
+        assert_eq!(p[1], ("HDMI-A-1".into(), 1423, 0));
     }
 
     #[test]

@@ -1,6 +1,6 @@
 [package]
 name = "nexus"
-version = "1.5.0"
+version = "1.5.1"
 description = "A productivity hub for the Linux desktop"
 authors = ["Praneeth"]
 license = "MIT"

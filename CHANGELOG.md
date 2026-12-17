@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.5.1 (2026-12-17)
+
+- Fix: after NEXUS restarted, or the computer slept or changed networks, a Virtual Desktop
+  device could stop connecting. NEXUS made a new certificate each time, and a device where
+  you had tapped past the browser's warning had only accepted the old one. NEXUS now keeps
+  its certificate and only makes a new one for a network address it doesn't cover yet, or
+  before it expires. You have to accept it once more after this update; devices with the
+  NEXUS certificate installed and trusted don't need to.
+- When the page can't connect, it now offers to reload, which brings the browser's question
+  back. Refused secure connections are in the log (`journalctl --user -u nexus-vd`).
+- Fix: with a monitor attached, an extra display could be placed on top of it.
+
 ## 1.5.0 (2026-12-16)
 
 **Claude Code on the Notch.** When Claude Code needs a permission, has a plan to approve or

@@ -92,6 +92,7 @@ function connect(now = false) {
   ws.onopen = () => {
     state.lastRx = performance.now();
     state.retry = 0;
+    $("connecting-reload").hidden = true;
     helloSent = (async () => {
       if (!state.caps) state.caps = await measureCaps().catch(() => ({}));
       const p = platform();
@@ -146,6 +147,9 @@ function scheduleRetry() {
   const delay = Math.min(10000, 1000 * 2 ** Math.min(state.retry - 1, 4));
   if (state.phase !== "connected") {
     $("connecting-title").textContent = "Can't reach the computer";
+    // a certificate the browser no longer accepts looks the same from here; only a page
+    // load brings the browser's question back
+    $("connecting-reload").hidden = state.retry < 3;
     $("connecting-detail").textContent = `Is NEXUS Hub running with Virtual Desktop turned on, on the same network? Trying again in ${Math.round(delay / 1000)} s.`;
     show("v-connecting");
   } else {
@@ -359,6 +363,8 @@ $("pair-code").addEventListener("input", (e) => {
   const el = e.target;
   el.value = formatCode(el.value);
 });
+
+$("btn-reload").addEventListener("click", () => location.reload());
 
 $("btn-forget").addEventListener("click", () => {
   if (!state.host) return;

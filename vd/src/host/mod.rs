@@ -100,7 +100,7 @@ impl Host {
         let store = store::Store::open(&data_dir)?;
         let layouts = store::Layouts::open(&data_dir)?;
         let ips = cert_ips();
-        let first = ca.issue_server(&ips, &cert_names(&hostname))?;
+        let first = ca.server_cert(&data_dir, &ips, &cert_names(&hostname))?;
         let (events, _) = broadcast::channel(64);
         Ok(Arc::new(Host {
             data_dir,
@@ -639,11 +639,11 @@ impl Host {
         if *self.cert_ips.lock().unwrap() == ips {
             return;
         }
-        match self.ca.issue_server(&ips, &cert_names(&self.hostname)) {
+        match self.ca.server_cert(&self.data_dir, &ips, &cert_names(&self.hostname)) {
             Ok(ck) => {
                 *self.resolver.0.write().unwrap() = ck;
                 *self.cert_ips.lock().unwrap() = ips;
-                log::info!("network addresses changed; new server certificate issued");
+                log::info!("network addresses changed");
                 self.apply_mdns();
                 self.changed();
             }

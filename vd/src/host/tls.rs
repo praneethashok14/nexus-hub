@@ -16,6 +16,21 @@ use std::net::IpAddr;
 use std::path::Path;
 use std::sync::{Arc, RwLock};
 
+const SERVER_DAYS: i64 = 396;
+
+/// `server.json` in the data folder.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct SavedCert {
+    /// Fingerprint of the CA that signed it.
+    ca: String,
+    ips: Vec<IpAddr>,
+    names: Vec<String>,
+    /// Days since 1970.
+    expires_day: i64,
+    cert_pem: String,
+    key_pem: String,
+}
+
 pub struct Ca {
     key: KeyPair,
     cn: String,
@@ -54,9 +69,52 @@ impl Ca {
         Sha256::digest(&self.der).iter().map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(" ")
     }
 
-    /// A server certificate for `ips` and `names`, valid 397 days (Apple's limit for
+    /// The server certificate kept in `dir`, if it still covers `ips` and `names`; else a
+    /// new one, saved there. It has to stay the same across restarts and address changes:
+    /// a device that accepted it in the browser's warning, instead of trusting the CA,
+    /// accepted exactly this certificate. With another one its page can't connect any
+    /// more, and the browser doesn't say why.
+    pub fn server_cert(&self, dir: &Path, ips: &[IpAddr], names: &[String]) -> Result<Arc<CertifiedKey>, String> {
+        let path = dir.join("server.json");
+        let ca = self.fingerprint();
+        let today = days_now();
+        let old: Option<SavedCert> = std::fs::read_to_string(&path).ok().and_then(|s| serde_json::from_str(&s).ok()).filter(|c: &SavedCert| c.ca == ca);
+        if let Some(c) = &old {
+            if ips.iter().all(|i| c.ips.contains(i)) && names.iter().all(|n| c.names.contains(n)) && c.expires_day - today > 30 {
+                match self.certified(&c.cert_pem, &c.key_pem) {
+                    Ok(k) => return Ok(k),
+                    Err(e) => log::warn!("the saved server certificate can't be used: {e}"),
+                }
+            }
+        }
+        // Keep the addresses of other networks, so going back to them needs no new one.
+        let mut all: Vec<IpAddr> = ips.to_vec();
+        for ip in old.iter().flat_map(|c| &c.ips) {
+            if !all.contains(ip) && all.len() < 24 {
+                all.push(*ip);
+            }
+        }
+        let (cert_pem, key_pem) = self.issue_server(&all, names)?;
+        let k = self.certified(&cert_pem, &key_pem)?;
+        let c = SavedCert { ca, ips: all, names: names.to_vec(), expires_day: today + SERVER_DAYS, cert_pem, key_pem };
+        super::store::write_private(&path, serde_json::to_string(&c).map_err(|e| e.to_string())?.as_bytes())?;
+        log::info!("new server certificate issued; devices that don't trust the NEXUS certificate have to accept it once more");
+        Ok(k)
+    }
+
+    fn certified(&self, cert_pem: &str, key_pem: &str) -> Result<Arc<CertifiedKey>, String> {
+        let der = pem_to_der(cert_pem).ok_or("not valid PEM")?;
+        let key = KeyPair::from_pem(key_pem).map_err(|e| e.to_string())?;
+        let pk = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key.serialize_der()));
+        let signer = rustls::crypto::aws_lc_rs::sign::any_supported_type(&pk).map_err(|e| e.to_string())?;
+        let ck = CertifiedKey::new(vec![CertificateDer::from(der), CertificateDer::from(self.der.clone())], signer);
+        ck.keys_match().map_err(|e| e.to_string())?;
+        Ok(Arc::new(ck))
+    }
+
+    /// A server certificate and its key (PEM) for `ips` and `names`, valid 397 days (Apple's limit for
     /// trusted server certificates is 398).
-    pub fn issue_server(&self, ips: &[IpAddr], names: &[String]) -> Result<Arc<CertifiedKey>, String> {
+    pub fn issue_server(&self, ips: &[IpAddr], names: &[String]) -> Result<(String, String), String> {
         let issuer = Issuer::new(ca_params(&self.cn), &self.key);
         let mut p = CertificateParams::default();
         let mut dn = DistinguishedName::new();
@@ -71,18 +129,16 @@ impl Ca {
         }
         p.subject_alt_names = sans;
         p.key_usages = vec![KeyUsagePurpose::DigitalSignature, KeyUsagePurpose::KeyEncipherment];
+        p.use_authority_key_identifier_extension = true;
         p.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
         let (y, m, d) = ymd_days_from_now(-1);
         p.not_before = rcgen::date_time_ymd(y, m, d);
-        let (y, m, d) = ymd_days_from_now(396);
+        let (y, m, d) = ymd_days_from_now(SERVER_DAYS);
         p.not_after = rcgen::date_time_ymd(y, m, d);
         p.serial_number = Some(random_serial());
         let key = KeyPair::generate().map_err(|e| e.to_string())?;
         let cert = p.signed_by(&key, &issuer).map_err(|e| e.to_string())?;
-        let pk = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key.serialize_der()));
-        let signer = rustls::crypto::aws_lc_rs::sign::any_supported_type(&pk).map_err(|e| e.to_string())?;
-        let chain = vec![cert.der().clone(), CertificateDer::from(self.der.clone())];
-        Ok(Arc::new(CertifiedKey::new(chain, signer)))
+        Ok((cert.pem(), key.serialize_pem()))
     }
 
     /// An iOS / iPadOS / macOS configuration profile that installs the CA.
@@ -185,6 +241,10 @@ fn xml_escape(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
 }
 
+fn days_now() -> i64 {
+    super::now_ms() / 86_400_000
+}
+
 /// (year, month, day) of today plus `days` (UTC).
 pub fn ymd_days_from_now(days: i64) -> (i32, u8, u8) {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
@@ -224,8 +284,20 @@ mod tests {
         let b = Ca::load_or_create(&dir, "testhost").unwrap();
         assert_eq!(a.fingerprint(), b.fingerprint());
         assert_eq!(a.fingerprint().len(), 32 * 3 - 1);
-        let ck = b.issue_server(&["192.168.1.5".parse().unwrap()], &["testhost-nexus.local".into(), "localhost".into()]).unwrap();
-        assert_eq!(ck.cert.len(), 2);
+        let names = ["testhost-nexus.local".to_string(), "localhost".into()];
+        let ip = |s: &str| s.parse::<IpAddr>().unwrap();
+        let first = a.server_cert(&dir, &[ip("127.0.0.1"), ip("192.168.1.5")], &names).unwrap();
+        assert_eq!(first.cert.len(), 2);
+        // same certificate after a restart, and when Wi-Fi is gone
+        assert_eq!(b.server_cert(&dir, &[ip("127.0.0.1"), ip("192.168.1.5")], &names).unwrap().cert, first.cert);
+        assert_eq!(b.server_cert(&dir, &[ip("127.0.0.1")], &names).unwrap().cert, first.cert);
+        // another network needs a new one, which then covers both
+        let second = b.server_cert(&dir, &[ip("127.0.0.1"), ip("10.0.0.7")], &names).unwrap();
+        assert_ne!(second.cert, first.cert);
+        assert_eq!(b.server_cert(&dir, &[ip("127.0.0.1"), ip("192.168.1.5")], &names).unwrap().cert, second.cert);
+        // a damaged file doesn't stop the service
+        std::fs::write(dir.join("server.json"), "{").unwrap();
+        assert!(b.server_cert(&dir, &[ip("127.0.0.1")], &names).is_ok());
         assert!(a.mobileconfig("testhost").contains("com.apple.security.root"));
         std::fs::remove_dir_all(&dir).ok();
     }

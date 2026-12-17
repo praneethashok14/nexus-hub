@@ -10,7 +10,8 @@ use hyper::body::{Bytes, Incoming};
 use hyper::{header, Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
 use std::net::{IpAddr, SocketAddr};
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::net::TcpListener;
 use tokio::sync::mpsc;
@@ -101,7 +102,7 @@ async fn accept_loop(host: Arc<Host>, listener: TcpListener) {
             let stream = match tokio::time::timeout(Duration::from_secs(10), tls.accept(tcp)).await {
                 Ok(Ok(s)) => s,
                 Ok(Err(e)) => {
-                    log::debug!("TLS handshake with {} failed: {e}", peer.ip());
+                    tls_failed(peer.ip(), &e.to_string());
                     return;
                 }
                 Err(_) => return,
@@ -121,6 +122,23 @@ async fn accept_loop(host: Arc<Host>, listener: TcpListener) {
             }
         });
     }
+}
+
+/// Says in the log when a device refuses the connection (at most every 30 s per device),
+/// so "nothing happens on the iPad" leaves a trace.
+fn tls_failed(ip: IpAddr, e: &str) {
+    static LAST: Mutex<Option<HashMap<IpAddr, Instant>>> = Mutex::new(None);
+    let mut last = LAST.lock().unwrap();
+    let last = last.get_or_insert_default();
+    last.retain(|_, t| t.elapsed() < Duration::from_secs(30));
+    if e.contains("eof") || last.contains_key(&ip) || last.len() > 64 {
+        log::debug!("TLS handshake with {ip} failed: {e}");
+        return;
+    }
+    last.insert(ip, Instant::now());
+    let low = e.to_ascii_lowercase();
+    let why = if low.contains("certificate") || low.contains("unknownca") { " (the device doesn't trust the certificate: reload the page there and accept it, or install the NEXUS certificate)" } else { "" };
+    log::info!("secure connection with {} failed: {e}{why}", canonical(ip));
 }
 
 fn canonical(ip: IpAddr) -> IpAddr {
